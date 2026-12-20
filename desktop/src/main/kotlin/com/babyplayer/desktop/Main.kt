@@ -488,6 +488,7 @@ class BabyPlayerDesktopApp : Application() {
             codeProvider = { settings.remoteCode },
             stateProvider = { RemoteControlHub.currentState() },
             commandSink = { command -> RemoteControlHub.send(command) },
+            deviceNameProvider = { "宝宝播放器 · 电脑" },
         )
         remoteServer = server
         Thread({

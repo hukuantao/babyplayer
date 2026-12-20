@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -94,6 +95,7 @@ fun HomeScreen(
     onStartWatching: () -> Unit,
     onRescan: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenRemote: () -> Unit = {},
     onPlayAt: (Int) -> Unit,
     onOpenUpdate: (String) -> Unit = {},
     onDownloadUpdate: () -> Unit = {},
@@ -575,6 +577,16 @@ fun HomeScreen(
                 Icon(
                     Icons.Rounded.ScreenRotation,
                     contentDescription = "横竖屏切换",
+                    tint = SoftBrown,
+                )
+            }
+            IconButton(
+                onClick = onOpenRemote,
+                modifier = Modifier.tvFocusRing(CircleShape),
+            ) {
+                Icon(
+                    Icons.Rounded.SettingsRemote,
+                    contentDescription = "遥控其他设备",
                     tint = SoftBrown,
                 )
             }

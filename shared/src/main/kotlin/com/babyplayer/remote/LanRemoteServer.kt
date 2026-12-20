@@ -3,10 +3,13 @@ package com.babyplayer.remote
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
+import java.util.UUID
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -28,7 +31,11 @@ class LanRemoteServer(
     private val codeProvider: () -> String,
     private val stateProvider: () -> RemoteState,
     private val commandSink: (RemoteCommand) -> Boolean,
+    private val deviceNameProvider: (() -> String)? = null,
 ) {
+    /** 本次服务实例的唯一标识，用于局域网自动发现时区分设备 / 排除自己。 */
+    val instanceId: String = UUID.randomUUID().toString()
+
     @Volatile
     var running: Boolean = false
         private set
@@ -45,6 +52,8 @@ class LanRemoteServer(
     private var serverSocket: ServerSocket? = null
     private var acceptThread: Thread? = null
     private var workers: ExecutorService? = null
+    private var discoverySocket: DatagramSocket? = null
+    private var discoveryThread: Thread? = null
 
     fun start(): Boolean = synchronized(lock) {
         if (running) return true
@@ -65,6 +74,7 @@ class LanRemoteServer(
                     isDaemon = true
                     start()
                 }
+                startDiscovery()
                 return true
             } catch (e: Exception) {
                 lastError = e
@@ -81,10 +91,54 @@ class LanRemoteServer(
         running = false
         runCatching { serverSocket?.close() }
         serverSocket = null
+        runCatching { discoverySocket?.close() }
+        discoverySocket = null
+        discoveryThread = null
         runCatching { workers?.shutdownNow() }
         workers = null
         acceptThread = null
         actualPort = 0
+    }
+
+    /** 启动 UDP 广播应答：同一 Wi-Fi 下的 App 发来探测包时回复设备名和 HTTP 端口。 */
+    private fun startDiscovery() {
+        val socket = try {
+            DatagramSocket(null).apply {
+                reuseAddress = true
+                broadcast = true
+                bind(InetSocketAddress(LanDiscovery.DISCOVERY_PORT))
+            }
+        } catch (_: Exception) {
+            // 发现端口被占用不影响 HTTP 遥控，只是不能被自动发现
+            return
+        }
+        discoverySocket = socket
+        discoveryThread = Thread({ discoveryLoop(socket) }, "babyplayer-remote-discovery").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun discoveryLoop(socket: DatagramSocket) {
+        val buf = ByteArray(512)
+        while (running && !socket.isClosed) {
+            val packet = DatagramPacket(buf, buf.size)
+            try {
+                socket.receive(packet)
+            } catch (_: Exception) {
+                if (!running || socket.isClosed) break else continue
+            }
+            val text = String(packet.data, packet.offset, packet.length, Charsets.UTF_8).trim()
+            if (text != LanDiscovery.PROBE) continue
+            val name = deviceNameProvider?.invoke()?.takeIf { it.isNotBlank() }
+                ?: stateProvider().deviceName.takeIf { it.isNotBlank() }
+                ?: "宝宝播放器"
+            val response = LanDiscovery.responseJson(name, actualPort, instanceId)
+                .toByteArray(Charsets.UTF_8)
+            runCatching {
+                socket.send(DatagramPacket(response, response.size, packet.address, packet.port))
+            }
+        }
     }
 
     private fun acceptLoop(server: ServerSocket) {

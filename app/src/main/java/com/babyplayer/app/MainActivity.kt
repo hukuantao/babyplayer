@@ -25,6 +25,7 @@ import com.babyplayer.app.ui.HomeScreen
 import com.babyplayer.app.ui.ParentSettingsScreen
 import com.babyplayer.app.ui.PinDialog
 import com.babyplayer.app.ui.PlayerScreen
+import com.babyplayer.app.ui.RemoteScreen
 import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
@@ -152,6 +153,14 @@ private fun BabyPlayerApp() {
             )
         }
 
+        screen == "remote" -> {
+            BackHandler { screen = "home" }
+            RemoteScreen(
+                excludeId = state.remoteInstanceId,
+                onBack = { screen = "home" },
+            )
+        }
+
         else -> {
             HomeScreen(
                 state = state,
@@ -171,6 +180,7 @@ private fun BabyPlayerApp() {
                         screen = "settings"
                     }
                 },
+                onOpenRemote = { screen = "remote" },
                 onOpenUpdate = openUpdateUrl,
                 onDownloadUpdate = { viewModel.downloadUpdate() },
                 onSkipUpdate = { viewModel.skipUpdateVersion(it) },

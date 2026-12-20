@@ -67,6 +67,8 @@ data class HomeUiState(
     val remotePort: Int = 0,
     val remoteError: String? = null,
     val remoteAddresses: List<String> = emptyList(),
+    /** 本机遥控服务实例 ID，App 当遥控器搜索设备时用来排除自己。 */
+    val remoteInstanceId: String = "",
     // 当前安装的版本号（来自 versionName）
     val appVersionName: String = "",
     val updateChecking: Boolean = false,
@@ -561,6 +563,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             codeProvider = { _state.value.settings.remoteCode },
             stateProvider = { RemoteControlHub.currentState() },
             commandSink = { command -> RemoteControlHub.send(command) },
+            deviceNameProvider = {
+                val model = android.os.Build.MODEL?.takeIf { it.isNotBlank() } ?: "安卓设备"
+                "宝宝播放器 · $model"
+            },
         )
         val started = withContext(Dispatchers.IO) { server.start() }
         if (started) {
@@ -571,6 +577,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     remotePort = server.actualPort,
                     remoteError = null,
                     remoteAddresses = LanAddresses.ipv4(),
+                    remoteInstanceId = server.instanceId,
                 )
             }
         } else {
@@ -580,6 +587,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     remotePort = 0,
                     remoteError = server.error ?: "遥控服务启动失败",
                     remoteAddresses = emptyList(),
+                    remoteInstanceId = "",
                 )
             }
         }
@@ -594,6 +602,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 remotePort = 0,
                 remoteError = null,
                 remoteAddresses = emptyList(),
+                remoteInstanceId = "",
             )
         }
     }
