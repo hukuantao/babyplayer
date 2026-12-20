@@ -4,7 +4,8 @@
 
 ![首页截图](docs/screenshot-home.png)
 
-> 技术栈：Kotlin + Jetpack Compose + Media3 ExoPlayer（安卓）；Kotlin + JavaFX（Windows 电脑版）；局域网遥控为纯 JDK 实现，两端共用。
+> 技术栈：Kotlin + Jetpack Compose + Media3 ExoPlayer（安卓）；局域网遥控为纯 JDK 实现，安卓与电脑端共用。
+> Windows 电脑版目前是 Kotlin + JavaFX 的实验实现，后续计划改用 Electron / Tauri 重做界面。
 
 ## 已实现功能
 
@@ -54,7 +55,7 @@
 - [x] 全部离线播放，只在局域网内提供遥控服务（不连接互联网）
 - [x] 关闭系统备份与设备迁移（家长密码不会被备份带走）
 
-**Windows 电脑版**
+**Windows 电脑版（JavaFX 实验版，计划改用 Electron / Tauri 重做）**
 
 - [x] 与安卓版共用局域网遥控协议（`shared/` 模块），同样支持手机遥控
 - [x] 打开文件夹 / 单个文件、拖拽文件或文件夹到窗口、播放列表（自然排序）
