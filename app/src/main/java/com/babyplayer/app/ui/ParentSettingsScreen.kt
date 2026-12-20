@@ -103,8 +103,11 @@ fun ParentSettingsScreen(
     updateChecking: Boolean = false,
     updateMessage: String? = null,
     availableUpdate: UpdateInfo? = null,
+    updateDownloading: Boolean = false,
+    updateProgress: Int = 0,
     onCheckUpdate: () -> Unit = {},
     onOpenUpdate: (String) -> Unit = {},
+    onDownloadUpdate: () -> Unit = {},
     onSkipUpdate: (String) -> Unit = {},
     onBack: () -> Unit,
 ) {
@@ -884,25 +887,47 @@ fun ParentSettingsScreen(
                                 color = SoftBrown,
                             )
                         }
+                        if (updateMessage != null) {
+                            Text(
+                                updateMessage,
+                                fontSize = 13.sp,
+                                color = if (updateDownloading) SunOrange else SoftBrown,
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.End,
                         ) {
                             TextButton(
                                 modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp)),
+                                enabled = !updateDownloading,
                                 onClick = { onSkipUpdate(availableUpdate.versionName) },
                             ) {
                                 Text("忽略这个版本", color = SoftBrown, fontSize = 13.sp)
                             }
-                            TextButton(
-                                modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp)),
-                                onClick = {
-                                    onOpenUpdate(
-                                        availableUpdate.apkUrl ?: availableUpdate.releaseUrl,
+                            if (availableUpdate.apkUrl != null) {
+                                TextButton(
+                                    modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp)),
+                                    enabled = !updateDownloading,
+                                    onClick = onDownloadUpdate,
+                                ) {
+                                    Text(
+                                        if (updateDownloading) {
+                                            "下载中 $updateProgress%"
+                                        } else {
+                                            "下载并安装"
+                                        },
+                                        color = SunOrange,
+                                        fontWeight = FontWeight.Bold,
                                     )
-                                },
-                            ) {
-                                Text("下载更新", color = SunOrange, fontWeight = FontWeight.Bold)
+                                }
+                            } else {
+                                TextButton(
+                                    modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp)),
+                                    onClick = { onOpenUpdate(availableUpdate.releaseUrl) },
+                                ) {
+                                    Text("打开发布页", color = SunOrange, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     } else {

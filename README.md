@@ -147,9 +147,11 @@ export TMP='D:/AICoding/.android-dev/tmp'
 ### 检查更新
 
 - 启动 1.5 秒后自动检查一次 GitHub Releases，6 小时内不重复请求。
-- 有新版本时首页顶部出现「发现新版本」提示条，点「去更新」用浏览器打开 Release 页；点「忽略」只隐藏本次提示。
-- 家长设置 →「关于与更新」可看当前版本、手动检查、忽略某个版本、下载更新。
+- 有新版本时首页顶部出现「发现新版本」提示条，点「去更新」直接在应用内下载 APK 并调起系统安装器覆盖安装；点「忽略」只隐藏本次提示。
+- 家长设置 →「关于与更新」可看当前版本、手动检查、忽略某个版本、一键下载并安装更新（带下载进度）。
+- 首次使用应用内更新时，系统会要求允许「安装未知应用」，按提示打开开关后返回再点一次即可。
 - 只读取公开的 GitHub API，不上报任何设备信息；检查失败只影响提示，不影响播放。
+- 更新包下载到应用缓存目录 `cache/updates/`，安装时通过 FileProvider 交给系统安装器。
 
 ## 技术栈
 
@@ -161,23 +163,24 @@ Kotlin + Jetpack Compose + Media3 ExoPlayer + VerticalPager + DataStore + SAF。
 版本号只有一个来源：仓库根目录的 `version.properties`。
 
 ```properties
-versionName=0.3.1
+versionName=0.3.2
 ```
 
 - 发版时只改 `versionName`，与 tag 保持一致。
-- `versionCode` 不手写，统一由 `versionName` 推导：`major*10000 + minor*100 + patch`（v0.3.1 → 301）。本地包和 CI 包用同一套规则，可以互相覆盖安装。
+- `versionCode` 不手写，统一由 `versionName` 推导：`major*10000 + minor*100 + patch`（v0.3.2 → 302）。本地包和 CI 包用同一套规则，可以互相覆盖安装。
 - 打 tag 时 Release workflow 会用 tag 覆盖 `versionName`，所以 tag 和包内版本不会不一致。
+- 发布签名固定：CI 用 GitHub Secret `ANDROID_KEYSTORE_BASE64`（本地 debug keystore 的 base64）解码出 keystore 后打包，本地没配环境变量时也回退到同一个 debug keystore。所有正式包证书指纹一致（SHA-256 `4e9fc13e…0eace3f`），才能互相覆盖安装、应用内更新才不会报签名冲突。
 
 ## 自动构建与发版
 
 | 工作流 | 触发 | 做什么 |
 | --- | --- | --- |
 | [CI](.github/workflows/ci.yml) | push 到 main、PR、手动 | 构建 debug APK（上传 artifact 保留 14 天）、编译 JavaFX 电脑版 |
-| [Release](.github/workflows/release.yml) | push `v*` tag、手动 | 按 tag 版本构建 APK，生成 sha256，创建或更新 GitHub Release 并上传 |
+| [Release](.github/workflows/release.yml) | push `v*` tag、手动 | 用固定签名构建 release APK（`BabyPlayer-<version>.apk`），生成 sha256，创建或更新 GitHub Release 并上传 |
 
 ## 版本
 
-- 0.3.1：版本号集中管理（version.properties）、启动自动检查更新与首页提示、GitHub Actions 自动构建与发版。
+- 0.3.2：版本号集中管理（version.properties）、启动自动检查更新与首页提示、应用内下载并安装更新（FileProvider + 系统安装器）、固定发布签名、GitHub Actions 自动构建与发版。
 - 0.3.0：局域网手机遥控（安卓平板 + Windows 电脑版通用）、Windows 电脑桌面版。
 - 0.2.0（versionCode 2）：每集独立进度、接着看卡片、动画排序、电视遥控器支持、密码错误锁定、封面墙懒加载。
 - 0.1.0（versionCode 1）：可运行骨架。

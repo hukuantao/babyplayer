@@ -30,6 +30,12 @@ fun versionCodeOf(version: String): Int {
 val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull()
     ?: versionCodeOf(appVersionName).takeIf { it > 0 } ?: 1
 
+// 发布签名：CI 通过环境变量提供固定 keystore（GitHub Secret 里的 base64 解码成文件）；
+// 本地没配置时沿用本机 debug keystore（同一把钥匙），保证本地包和 CI 包可以互相覆盖安装，
+// 也保证应用内更新能直接覆盖旧版本（签名不一致时 Android 会拒绝安装）。
+val fixedKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+val localDebugKeystore = File(System.getProperty("user.home"), ".android/debug.keystore")
+
 android {
     namespace = "com.babyplayer.app"
     compileSdk = 35
@@ -42,8 +48,20 @@ android {
         versionName = appVersionName
     }
 
+    signingConfigs {
+        create("release") {
+            val keystore = fixedKeystorePath?.let { File(it) }?.takeIf { it.exists() }
+                ?: localDebugKeystore
+            storeFile = keystore
+            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: "android"
+            keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: "androiddebugkey"
+            keyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: "android"
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

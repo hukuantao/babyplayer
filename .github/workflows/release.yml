@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '要发布的 tag（留空则只构建、不发 Release，例如 v0.3.1）'
+        description: '要发布的 tag（留空则只构建、不发 Release，例如 v0.3.2）'
         required: false
         default: ''
 
@@ -67,32 +67,53 @@ jobs:
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
           echo "发布版本 v$VERSION (versionCode $CODE)"
 
+      # 固定签名：同一个 keystore 签出来的包才能互相覆盖安装，应用内更新也依赖这一点。
+      # 不再使用 runner 每次临时生成的 debug.keystore（每次指纹都不同，会导致「安装包签名冲突」）。
+      - name: Decode signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::缺少 GitHub Secret ANDROID_KEYSTORE_BASE64，无法用固定签名打包"
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/babyplayer-release.keystore"
+          {
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/babyplayer-release.keystore"
+            echo "ANDROID_KEYSTORE_PASSWORD=android"
+            echo "ANDROID_KEY_ALIAS=androiddebugkey"
+            echo "ANDROID_KEY_PASSWORD=android"
+          } >> "$GITHUB_ENV"
+
       - name: Build APK
         run: |
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace \
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace \
             -PappVersion=${{ steps.v.outputs.version }} \
             -PappVersionCode=${{ steps.v.outputs.code }}
 
       - name: Verify and rename APK
         run: |
           set -euo pipefail
-          SRC=app/build/outputs/apk/debug/app-debug.apk
+          SRC=app/build/outputs/apk/release/app-release.apk
           test -s "$SRC"
-          OUT="BabyPlayer-${{ steps.v.outputs.version }}-debug.apk"
+          OUT="BabyPlayer-${{ steps.v.outputs.version }}.apk"
           cp "$SRC" "$OUT"
           ls -lh "$OUT"
-          sha256sum "$OUT" | tee "BabyPlayer-${{ steps.v.outputs.version }}-debug.apk.sha256"
+          sha256sum "$OUT" | tee "$OUT.sha256"
           # 确认版本号真的写进了包（避免 tag 和包内版本不一致）
           BT="$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)"
           "$BT/aapt2" dump badging "$OUT" | head -1
+          # 确认签名证书指纹（应与本地安装的旧版本一致，才能覆盖安装）
+          "$BT/apksigner" verify --print-certs "$OUT" | grep -i "SHA-256"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BabyPlayer-${{ steps.v.outputs.version }}-debug-apk
+          name: BabyPlayer-${{ steps.v.outputs.version }}-apk
           path: |
-            BabyPlayer-${{ steps.v.outputs.version }}-debug.apk
-            BabyPlayer-${{ steps.v.outputs.version }}-debug.apk.sha256
+            BabyPlayer-${{ steps.v.outputs.version }}.apk
+            BabyPlayer-${{ steps.v.outputs.version }}.apk.sha256
           if-no-files-found: error
           retention-days: 30
 
@@ -104,21 +125,22 @@ jobs:
           set -euo pipefail
           TAG="${{ steps.v.outputs.tag }}"
           VERSION="${{ steps.v.outputs.version }}"
-          APK="BabyPlayer-${VERSION}-debug.apk"
+          APK="BabyPlayer-${VERSION}.apk"
           cat > release-notes.md <<EOF
           ## 下载
 
-          - \`${APK}\`：安卓安装包（debug 签名，可直接覆盖安装旧版本）
+          - \`${APK}\`：安卓安装包（固定签名，可直接覆盖安装旧版本）
           - 校验：\`sha256sum ${APK}\` 与 \`${APK}.sha256\` 对比
 
           ## 安装
 
-          1. 下载上面两个文件到手机 / 平板
-          2. 点击 APK 安装，允许「安装未知来源应用」
-          3. 已安装旧版本的，直接覆盖安装即可，设置与播放记录会保留
+          1. 下载 APK 到手机 / 平板，点击安装，允许「安装未知来源应用」
+          2. 已安装旧版本的，直接覆盖安装即可，设置与播放记录会保留
+          3. 之后 App 启动会自动检查更新，也可以在「家长设置 → 关于与更新」里手动检查并一键下载安装
           EOF
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" "$APK" "$APK.sha256" --clobber
+            gh release edit "$TAG" --notes-file release-notes.md
           else
             gh release create "$TAG" "$APK" "$APK.sha256" \
               --title "BabyPlayer ${VERSION}" \

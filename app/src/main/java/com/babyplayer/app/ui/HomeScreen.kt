@@ -82,6 +82,7 @@ import com.babyplayer.app.data.Thumbnail
 import com.babyplayer.app.data.ThumbnailLoader
 import com.babyplayer.app.data.VideoItem
 import com.babyplayer.app.data.VideoProgress
+import com.babyplayer.app.update.UpdateInfo
 import kotlinx.coroutines.delay
 
 @Composable
@@ -95,6 +96,7 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onPlayAt: (Int) -> Unit,
     onOpenUpdate: (String) -> Unit = {},
+    onDownloadUpdate: () -> Unit = {},
     onSkipUpdate: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -202,9 +204,13 @@ fun HomeScreen(
             state.availableUpdate?.let { update ->
                 item(key = "update_banner") {
                     UpdateBanner(
-                        versionName = update.versionName,
+                        update = update,
                         onOpen = {
-                            onOpenUpdate(update.apkUrl ?: update.releaseUrl)
+                            if (update.apkUrl != null) {
+                                onDownloadUpdate()
+                            } else {
+                                onOpenUpdate(update.releaseUrl)
+                            }
                         },
                         onSkip = { onSkipUpdate(update.versionName) },
                     )
@@ -1301,7 +1307,7 @@ private fun BigButton(
 /** 首页顶部的「发现新版本」提示条：更新或忽略，不打断宝宝看动画。 */
 @Composable
 private fun UpdateBanner(
-    versionName: String,
+    update: UpdateInfo,
     onOpen: () -> Unit,
     onSkip: () -> Unit,
 ) {
@@ -1318,13 +1324,13 @@ private fun UpdateBanner(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "发现新版本 v$versionName",
+                    "发现新版本 v${update.versionName}",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF4E342E),
                 )
                 Text(
-                    "手机商店没提示的话，可以点这里手动更新",
+                    "点「去更新」自动下载并安装",
                     fontSize = 12.sp,
                     color = SoftBrown,
                 )

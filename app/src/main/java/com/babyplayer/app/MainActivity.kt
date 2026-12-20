@@ -142,8 +142,11 @@ private fun BabyPlayerApp() {
                 updateChecking = state.updateChecking,
                 updateMessage = state.updateMessage,
                 availableUpdate = state.availableUpdate,
+                updateDownloading = state.updateDownloading,
+                updateProgress = state.updateProgress,
                 onCheckUpdate = { viewModel.checkForUpdate(manual = true) },
                 onOpenUpdate = openUpdateUrl,
+                onDownloadUpdate = { viewModel.downloadUpdate() },
                 onSkipUpdate = { viewModel.skipUpdateVersion(it) },
                 onBack = { screen = "home" },
             )
@@ -169,6 +172,7 @@ private fun BabyPlayerApp() {
                     }
                 },
                 onOpenUpdate = openUpdateUrl,
+                onDownloadUpdate = { viewModel.downloadUpdate() },
                 onSkipUpdate = { viewModel.skipUpdateVersion(it) },
             )
         }

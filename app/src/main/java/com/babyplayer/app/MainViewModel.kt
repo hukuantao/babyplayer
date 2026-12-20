@@ -20,6 +20,7 @@ import com.babyplayer.app.data.ThumbnailLoader
 import com.babyplayer.app.data.VideoItem
 import com.babyplayer.app.data.VideoProgress
 import com.babyplayer.app.data.sortedFor
+import com.babyplayer.app.update.ApkUpdater
 import com.babyplayer.app.update.UpdateChecker
 import com.babyplayer.app.update.UpdateInfo
 import com.babyplayer.remote.LanAddresses
@@ -73,6 +74,9 @@ data class HomeUiState(
     val availableUpdate: UpdateInfo? = null,
     // 手动检查后的即时结果（已是最新 / 检查失败），只在设置页显示
     val updateMessage: String? = null,
+    // 正在应用内下载更新包
+    val updateDownloading: Boolean = false,
+    val updateProgress: Int = 0,
 ) {
     /** 按系列分组后的播放列表；未开启分组时每个视频自成一系。 */
     val seriesGroups: List<SeriesGroup>
@@ -222,6 +226,74 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 关掉首页的更新提示（只在本次会话隐藏，不写入忽略）。 */
     fun dismissUpdate() = _state.update { it.copy(availableUpdate = null) }
+
+    /**
+     * 应用内下载并安装更新：下载 APK 到 cache，再调起系统安装器覆盖安装。
+     * 没授予「安装未知应用」权限时先跳到系统设置页。
+     */
+    fun downloadUpdate() {
+        val info = _state.value.availableUpdate ?: return
+        if (_state.value.updateDownloading) return
+        val app = getApplication<Application>()
+        val url = info.apkUrl
+        if (url.isNullOrBlank()) {
+            _state.update { it.copy(updateMessage = "这个版本没有提供安装包，请到 Release 页手动下载") }
+            return
+        }
+        if (!ApkUpdater.canInstall(app)) {
+            ApkUpdater.openInstallPermissionSettings(app)
+            _state.update {
+                it.copy(updateMessage = "请先打开「允许安装未知应用」，返回后再点一次下载安装")
+            }
+            return
+        }
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    updateDownloading = true,
+                    updateProgress = 0,
+                    updateMessage = "正在下载 v${info.versionName}…",
+                )
+            }
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    ApkUpdater.download(app, url, info.versionName) { percent ->
+                        _state.update {
+                            it.copy(
+                                updateProgress = percent,
+                                updateMessage = "正在下载 v${info.versionName}… $percent%",
+                            )
+                        }
+                    }
+                }
+            }
+            result.fold(
+                onSuccess = { apk ->
+                    val launched = ApkUpdater.install(app, apk)
+                    _state.update {
+                        it.copy(
+                            updateDownloading = false,
+                            updateProgress = 100,
+                            updateMessage = if (launched) {
+                                "下载完成，请在系统弹窗中确认安装"
+                            } else {
+                                "下载完成，但无法调起安装器，请到设置里手动安装"
+                            },
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _state.update {
+                        it.copy(
+                            updateDownloading = false,
+                            updateProgress = 0,
+                            updateMessage = "下载失败：${error.message ?: "网络不可用"}",
+                        )
+                    }
+                },
+            )
+        }
+    }
 
     /** 按当前排序方式重排已有列表，保持「上次观看」定位不丢。 */
     private fun resortVideos(mode: SortMode) {
