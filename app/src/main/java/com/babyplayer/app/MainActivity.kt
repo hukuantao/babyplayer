@@ -1,0 +1,183 @@
+package com.babyplayer.app
+
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.babyplayer.app.ui.BabyPlayerTheme
+import com.babyplayer.app.ui.HomeScreen
+import com.babyplayer.app.ui.ParentSettingsScreen
+import com.babyplayer.app.ui.PinDialog
+import com.babyplayer.app.ui.PlayerScreen
+import java.time.LocalDate
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        setContent {
+            BabyPlayerTheme {
+                BabyPlayerApp()
+            }
+        }
+    }
+}
+
+@Composable
+private fun BabyPlayerApp() {
+    val viewModel: MainViewModel = viewModel()
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var screen by rememberSaveable { mutableStateOf("home") }
+    var gateForSettings by rememberSaveable { mutableStateOf(false) }
+
+    val today = LocalDate.now().toString()
+    val usedToday = if (state.usage.date == today) state.usage.seconds else 0L
+
+    // 每次启动 / 回到前台都重新扫描文件夹，自动发现新增的动画
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START && screen == "home") {
+                viewModel.onForeground()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val playlistTitle = if (state.folders.size <= 1) {
+        state.folders.firstOrNull()?.name.orEmpty()
+    } else {
+        "播放列表 · ${state.folders.size} 个文件夹"
+    }
+
+    when {
+        screen == "player" && state.videos.isNotEmpty() -> {
+            PlayerScreen(
+                videos = state.videos,
+                folderName = playlistTitle,
+                startIndex = state.startIndex,
+                startPositionMs = state.startPositionMs,
+                settings = state.settings,
+                usedSecondsToday = usedToday,
+                onProgress = viewModel::saveProgress,
+                onUsage = { seconds -> viewModel.addUsageSeconds(seconds) },
+                onExit = { screen = "home" },
+                onPinReset = { viewModel.setParentPin(null, null, null) },
+                onFactoryReset = {
+                    viewModel.factoryReset()
+                    screen = "home"
+                },
+            )
+        }
+
+        screen == "settings" -> {
+            BackHandler { screen = "home" }
+            ParentSettingsScreen(
+                settings = state.settings,
+                usedSecondsToday = usedToday,
+                totalWatchSeconds = state.totalWatchSeconds,
+                onSetEyeCare = { viewModel.setEyeCareMode(it) },
+                onSetScaleMode = { viewModel.setScaleMode(it) },
+                onSetLoopPlaylist = { viewModel.setLoopPlaylist(it) },
+                onSetSwipeUpNext = { viewModel.setSwipeUpIsNext(it) },
+                onSetVolumeLimit = { viewModel.setVolumeLimitPercent(it) },
+                onSetDailyLimit = { viewModel.setDailyLimitMinutes(it) },
+                onSetContinuousRest = { viewModel.setContinuousRestMinutes(it) },
+                onSetChildLock = { viewModel.setChildLockEnabled(it) },
+                onSetPin = { pin, question, answer ->
+                    viewModel.setParentPin(pin, question, answer)
+                },
+                onSetPlaybackSpeed = { viewModel.setPlaybackSpeed(it) },
+                onSetMonoAudio = { viewModel.setMonoAudio(it) },
+                onSetLimitLoudness = { viewModel.setLimitLoudness(it) },
+                onSetKeepPlayingScreenOff = { viewModel.setKeepPlayingScreenOff(it) },
+                onSetAllowedHours = { s, e -> viewModel.setAllowedHours(s, e) },
+                onSetGroupBySeries = { viewModel.setGroupBySeries(it) },
+                onSetSortMode = { viewModel.setSortMode(it) },
+                onSetAutoSubtitle = { viewModel.setAutoSubtitle(it) },
+                onSetWakeWordEnabled = { viewModel.setWakeWordEnabled(it) },
+                onSetWakeWord = { viewModel.setWakeWord(it) },
+                onAddProfile = { viewModel.addProfile(it) },
+                onRenameProfile = { id, name -> viewModel.renameProfile(id, name) },
+                onRemoveProfile = { viewModel.removeProfile(it) },
+                onSetActiveProfile = { viewModel.setActiveProfile(it) },
+                onResetUsage = { viewModel.resetTodayUsage() },
+                onFactoryReset = {
+                    viewModel.factoryReset()
+                    screen = "home"
+                },
+                remoteRunning = state.remoteRunning,
+                remotePort = state.remotePort,
+                remoteError = state.remoteError,
+                remoteAddresses = state.remoteAddresses,
+                onSetRemoteEnabled = { viewModel.setRemoteEnabled(it) },
+                onRegenerateRemoteCode = { viewModel.regenerateRemoteCode() },
+                onBack = { screen = "home" },
+            )
+        }
+
+        else -> {
+            HomeScreen(
+                state = state,
+                onFolderPicked = viewModel::addFolder,
+                onRemoveFolder = viewModel::removeFolder,
+                onRemoveAllFolders = viewModel::removeAllFolders,
+                onStartWatching = { screen = "player" },
+                onRescan = viewModel::rescan,
+                onPlayAt = { index ->
+                    viewModel.playAt(index)
+                    screen = "player"
+                },
+                onOpenSettings = {
+                    if (state.settings.parentPin != null) {
+                        gateForSettings = true
+                    } else {
+                        screen = "settings"
+                    }
+                },
+            )
+        }
+    }
+
+    val pin = state.settings.parentPin
+    if (gateForSettings && pin != null) {
+        PinDialog(
+            expectedPin = pin,
+            securityQuestion = state.settings.securityQuestion,
+            securityAnswer = state.settings.securityAnswer,
+            onDismiss = { gateForSettings = false },
+            onSuccess = {
+                gateForSettings = false
+                screen = "settings"
+            },
+            onResetPin = {
+                viewModel.setParentPin(null, null, null)
+                gateForSettings = false
+                screen = "settings"
+                Toast.makeText(context, "家长密码已重置，请重新设置", Toast.LENGTH_LONG).show()
+            },
+            onFactoryReset = {
+                viewModel.factoryReset()
+                gateForSettings = false
+                screen = "home"
+                Toast.makeText(context, "已恢复出厂设置", Toast.LENGTH_LONG).show()
+            },
+        )
+    }
+}

@@ -1,0 +1,38 @@
+# Gradle / Kotlin
+.gradle/
+build/
+**/build/
+.kotlin/
+kotlin-daemon.*.log
+local.properties
+
+# Android 产物
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# 电脑版打包产物
+desktop/build/dist/
+desktop/build/fat/
+BabyPlayer-Desktop-*.zip
+
+# 日志
+*.log
+
+# IDE
+.idea/
+*.iml
+.vscode/
+*.swp
+
+# 记忆 / 工具缓存
+.memsearch/
+
+# 系统
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 临时截图
+screen_home.png

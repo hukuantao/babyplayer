@@ -1,0 +1,151 @@
+# 宝宝播放器 (BabyPlayer)
+
+给 0–4 岁宝宝看离线动画的安卓播放器（手机 / 平板 / 电视）。
+
+![首页截图](docs/screenshot-home.png)
+
+> 技术栈：Kotlin + Jetpack Compose + Media3 ExoPlayer（安卓）；Kotlin + JavaFX（Windows 电脑版）；局域网遥控为纯 JDK 实现，两端共用。
+
+## 已实现功能
+
+**播放**
+
+- [x] 选择动画文件夹（SAF 授权，长期有效，支持多文件夹）
+- [x] 扫描文件夹内视频（支持子文件夹，自然顺序排序）
+- [x] 全屏竖滑播放（上滑下一个，下滑上一个，方向可切换）
+- [x] 暂停 / 播放（点按画面显示控制条，4 秒自动隐藏）
+- [x] 自动连播、播放列表循环开关
+- [x] **每集独立进度**：每个动画各自记住断点，首页封面 / 最近观看 / 接着看卡片都显示进度条
+- [x] **接着看**：首页横向卡片，显示剩余时长与进度，一点直达断点
+- [x] **动画排序**：按名称 / 最新在前 / 最早在前
+- [x] **系列自动分组**：同一部动画的多集自动归组，从第 N 个开始
+- [x] 长按画面 2 倍速快进
+- [x] 睡眠定时（15 / 30 / 45 / 60 分钟后淡出暂停）
+- [x] 画面缩放（适应画面 / 裁剪铺满）
+- [x] 播放速度、单声道输出、突发音量压制、字幕开关
+- [x] **后台切回自动恢复播放**、**耳机拔出自动暂停**
+- [x] 熄屏继续播放（可选，默认关闭）
+
+**护眼与家长控制**
+
+- [x] 音量上限（护耳，默认 70%）
+- [x] 每日观看时长限制 + 今日已看时长 + 重置
+- [x] 护眼暖色模式
+- [x] 连续观看提醒（10 / 15 / 20 / 30 分钟）
+- [x] 允许观看的时间段（不限制 / 多个时段）
+- [x] 儿童锁（锁住返回键，防误触退出）
+- [x] 观看报告
+- [x] 家长密码（4~8 位数字）
+- [x] 忘记密码：密保问题找回 / 恢复出厂设置
+- [x] **密码错误次数限制**：连续错 5 次锁 1 分钟，错 10 次锁 5 分钟
+- [x] 宝宝档案（多宝宝分别记录进度与时长）
+
+**界面与设备**
+
+- [x] **电视遥控器支持**：方向键移动焦点、橙色焦点描边、确定键操作、屏幕数字键盘输入密码
+- [x] **局域网手机遥控**：手机浏览器打开 `http://平板IP:8765`，输入 4 位遥控码即可暂停 / 播放、上一个 / 下一个、调音量、拖动进度、重播、静音
+- [x] 首页封面墙懒加载（动画多也不卡）
+- [x] 封面缓存（可查看占用 / 一键清理）
+- [x] 横竖屏切换
+- [x] 语音唤醒词（可选）
+
+**隐私**
+
+- [x] 全部离线播放，只在局域网内提供遥控服务（不连接互联网）
+- [x] 关闭系统备份与设备迁移（家长密码不会被备份带走）
+
+**Windows 电脑版**
+
+- [x] 与安卓版共用局域网遥控协议（`shared/` 模块），同样支持手机遥控
+- [x] 打开文件夹 / 单个文件、拖拽文件或文件夹到窗口、播放列表（自然排序）
+- [x] 播放 / 暂停、上一个 / 下一个、重播、进度条拖动、音量、静音、全屏
+- [x] 自动记住上次打开的文件夹、视频和播放进度，下次打开接着看
+- [x] 键盘快捷键：空格 播放/暂停，←/→ 快退/快进 10 秒，↑/↓ 音量，N/P 下一个/上一个，M 静音，F 全屏
+
+## 环境
+
+- Android SDK: `D:\AICoding\.android-dev\sdk`（platform-tools、android-35、build-tools 35.0.0）
+- JDK 17: `D:\AICoding\.android-dev\jdk17`
+- Gradle 8.9: `D:\AICoding\.android-dev\gradle-8.9`
+
+## 构建
+
+```bash
+export JAVA_HOME='D:\AICoding\.android-dev\jdk17'
+export GRADLE_USER_HOME='D:/AICoding/.android-dev/gradle-home'
+export JAVA_TOOL_OPTIONS='-Duser.home=D:/AICoding/.android-dev/home -Djava.io.tmpdir=D:/AICoding/.android-dev/tmp'
+cd D:/AICoding/BabyPlayer
+"D:/AICoding/.android-dev/gradle-8.9/bin/gradle.bat" --no-daemon assembleDebug
+```
+
+APK 输出：`app/build/outputs/apk/debug/app-debug.apk`
+
+### 构建 Windows 电脑版
+
+```bash
+export JAVA_HOME='D:\\AICoding\\.android-dev\\jdk17'
+export GRADLE_USER_HOME='D:/AICoding/.android-dev/gradle-home'
+export JAVA_TOOL_OPTIONS='-Duser.home=D:/AICoding/.android-dev/home -Djava.io.tmpdir=D:/AICoding/.android-dev/tmp'
+export TMP='D:/AICoding/.android-dev/tmp'
+export TEMP='D:/AICoding/.android-dev/tmp'
+cd D:/AICoding/BabyPlayer
+"D:/AICoding/.android-dev/gradle-8.9/bin/gradle.bat" --no-daemon -p desktop fatJar
+```
+
+生成 `desktop/build/fat/BabyPlayer.jar`，可直接双击运行（需要系统有 Java 17 和 JavaFX 依赖已打进 jar）。
+
+也可以一键打包成 Windows 免安装版（内置精简 Java 运行时 + 启动脚本；装有 WiX 时会额外生成 `.exe` 安装包）：
+
+```bash
+cd D:/AICoding/BabyPlayer
+bash desktop/package-windows.sh
+```
+
+输出在 `desktop/build/dist/` 下：
+
+- `BabyPlayer Desktop/`：免安装目录，双击 `BabyPlayer.vbs`（无黑框）或 `BabyPlayer.bat` 启动，可整个文件夹拷到别的 Windows 电脑直接用。
+- `jpackage/`：有 WiX 时生成的 `.exe` 安装包。
+
+> Windows 上如果 Kotlin 编译报 `AccessDeniedException: ...kotlin-compiler-in-*.alive`，
+> 把 `TMP` / `TEMP` 指到 `.android-dev\tmp` 再构建即可。
+
+## 安装
+
+```bash
+export TMP='D:/AICoding/.android-dev/tmp'
+"D:/AICoding/.android-dev/sdk/platform-tools/adb.exe" install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+手机上需要开启「USB 调试」，或直接把 APK 拷贝到手机安装。
+
+## 使用
+
+1. 打开 App，点「添加文件夹」，选中存放动画片的文件夹。
+2. 首页点「开始观看」，或点「接着看」卡片直接从上次的地方继续。
+3. 上下滑动切换动画，点按画面暂停 / 播放。
+4. 退出：点左上角返回 → 选「退出」。
+5. 家长设置：右上角齿轮 → 输入家长密码。
+
+### 手机遥控平板 / 电脑
+
+1. 平板端（安卓）在「家长设置 → 局域网手机遥控」打开开关，会显示遥控地址（如 `http://192.168.1.23:8765`）和 4 位遥控码。
+2. 电脑版默认开启遥控，窗口底部显示遥控地址和遥控码，可关闭 / 更换遥控码 / 复制地址。
+3. 手机连同一个 Wi-Fi，用浏览器打开该地址，输入遥控码即可遥控：暂停 / 播放、上一个 / 下一个、音量加减、静音、拖动进度、快进快退、重播。
+4. 遥控服务只监听局域网，需要遥控码验证；可在设置里随时关闭或更换遥控码。
+
+### 电视上使用
+
+- 方向键移动焦点，确定键点击，返回键返回。
+- 密码用屏幕上的数字键盘输入；电视上不支持输入中文密保答案，忘记密码时请用「恢复出厂设置」。
+- 调试包可以用 `adb shell settings put global babyplayer_force_tv 1` 强制打开电视交互（正式包无效）。
+
+## 技术栈
+
+Kotlin + Jetpack Compose + Media3 ExoPlayer + VerticalPager + DataStore + SAF。
+无网络权限，全部离线播放。
+
+## 版本
+
+- 0.3.0：局域网手机遥控（安卓平板 + Windows 电脑版通用）、Windows 电脑桌面版。
+- 0.2.0（versionCode 2）：每集独立进度、接着看卡片、动画排序、电视遥控器支持、密码错误锁定、封面墙懒加载。
+- 0.1.0（versionCode 1）：可运行骨架。

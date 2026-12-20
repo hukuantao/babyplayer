@@ -1,0 +1,593 @@
+package com.babyplayer.app
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.babyplayer.app.data.AppSettings
+import com.babyplayer.app.data.DailyUsage
+import com.babyplayer.app.data.ChildProfile
+import com.babyplayer.app.data.FolderScanner
+import com.babyplayer.app.data.PinAttempts
+import com.babyplayer.app.data.SavedFolder
+import com.babyplayer.app.data.ScaleMode
+import com.babyplayer.app.data.Series
+import com.babyplayer.app.data.SettingsStore
+import com.babyplayer.app.data.SortMode
+import com.babyplayer.app.data.ThumbnailLoader
+import com.babyplayer.app.data.VideoItem
+import com.babyplayer.app.data.VideoProgress
+import com.babyplayer.app.data.sortedFor
+import com.babyplayer.remote.LanAddresses
+import com.babyplayer.remote.LanRemoteServer
+import com.babyplayer.remote.RemoteControlHub
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+
+data class HomeUiState(
+    val loading: Boolean = true,
+    val folders: List<SavedFolder> = emptyList(),
+    // uri.toString() -> 该文件夹扫描到的动画数量
+    val folderCounts: Map<String, Int> = emptyMap(),
+    val videos: List<VideoItem> = emptyList(),
+    val scanning: Boolean = false,
+    val error: String? = null,
+    val startIndex: Int = 0,
+    val startPositionMs: Long = 0L,
+    // 上次观看视频的总时长，用于首页「继续观看」卡片显示剩余时间
+    val lastDurationMs: Long = 0L,
+    val canResume: Boolean = false,
+    val settings: AppSettings = AppSettings(),
+    val usage: DailyUsage = DailyUsage(),
+    val totalWatchSeconds: Long = 0L,
+    // 当前宝宝档案最近观看的视频 uri（最近的在前）
+    val recentUris: List<String> = emptyList(),
+    // 每个视频各自的断点：uri -> 进度（用于封面上显示进度条、点开接着看）
+    val videoProgress: Map<String, VideoProgress> = emptyMap(),
+    // 局域网遥控服务状态
+    val remoteRunning: Boolean = false,
+    val remotePort: Int = 0,
+    val remoteError: String? = null,
+    val remoteAddresses: List<String> = emptyList(),
+) {
+    /** 按系列分组后的播放列表；未开启分组时每个视频自成一系。 */
+    val seriesGroups: List<SeriesGroup>
+        get() {
+            if (videos.isEmpty()) return emptyList()
+            if (!settings.groupBySeries) {
+                return videos.map { SeriesGroup(Series.seriesName(it.name), listOf(it)) }
+            }
+            val ordered = LinkedHashMap<String, MutableList<VideoItem>>()
+            videos.forEach { item ->
+                ordered.getOrPut(Series.seriesName(item.name)) { mutableListOf() }.add(item)
+            }
+            return ordered.map { (name, items) -> SeriesGroup(name, items) }
+        }
+}
+
+/** 首页的一个系列分组（同一部动画的若干集）。 */
+data class SeriesGroup(
+    val name: String,
+    val items: List<VideoItem>,
+)
+
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val settings = SettingsStore(application)
+    private val _state = MutableStateFlow(HomeUiState())
+    val state = _state.asStateFlow()
+
+    private var scanJob: Job? = null
+    private var lastScanStartMs = 0L
+    private var remoteServer: LanRemoteServer? = null
+
+    init {
+        viewModelScope.launch { restore() }
+        viewModelScope.launch {
+            settings.settings.collect { s -> _state.update { it.copy(settings = s) } }
+        }
+        // 观看时长按当前宝宝档案分开统计：切换档案时重新订阅
+        viewModelScope.launch {
+            settings.settings
+                .map { it.activeProfileId }
+                .distinctUntilChanged()
+                .flatMapLatest { pid -> settings.usage(pid) }
+                .collect { u -> _state.update { it.copy(usage = u) } }
+        }
+        viewModelScope.launch {
+            settings.settings
+                .map { it.activeProfileId }
+                .distinctUntilChanged()
+                .flatMapLatest { pid -> settings.totalWatchSeconds(pid) }
+                .collect { t -> _state.update { it.copy(totalWatchSeconds = t) } }
+        }
+        viewModelScope.launch {
+            settings.settings
+                .map { it.activeProfileId }
+                .distinctUntilChanged()
+                .flatMapLatest { pid -> settings.recentUris(pid) }
+                .collect { r -> _state.update { it.copy(recentUris = r) } }
+        }
+        // 每个视频各自的断点，用于封面进度条与「点开接着看」
+        viewModelScope.launch {
+            settings.settings
+                .map { it.activeProfileId }
+                .distinctUntilChanged()
+                .flatMapLatest { pid -> settings.videoProgressMap(pid) }
+                .collect { m -> _state.update { it.copy(videoProgress = m) } }
+        }
+        // 排序方式变了就地重排，不用重新扫描
+        viewModelScope.launch {
+            settings.settings
+                .map { it.sortMode }
+                .distinctUntilChanged()
+                .collect { mode -> resortVideos(mode) }
+        }
+        // 局域网遥控：家长设置开启后启动手机遥控服务，关闭后停止
+        viewModelScope.launch {
+            settings.settings
+                .map { it.remoteEnabled }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    if (enabled) startRemoteServer() else stopRemoteServer()
+                }
+        }
+    }
+
+    /** 按当前排序方式重排已有列表，保持「上次观看」定位不丢。 */
+    private fun resortVideos(mode: SortMode) {
+        _state.update { current ->
+            if (current.videos.isEmpty()) return@update current
+            val currentUri = current.videos.getOrNull(current.startIndex)?.uri?.toString()
+            val sorted = current.videos.sortedFor(mode)
+            val newIndex = sorted.indexOfFirst { it.uri.toString() == currentUri }
+            current.copy(
+                videos = sorted,
+                startIndex = if (newIndex >= 0) newIndex else 0,
+            )
+        }
+    }
+
+    private suspend fun restore() {
+        val app = getApplication<Application>()
+        val folders = settings.folders.first()
+        if (folders.isEmpty()) {
+            _state.update { it.copy(loading = false) }
+            return
+        }
+        val valid = folders.filter { f ->
+            app.contentResolver.persistedUriPermissions.any {
+                it.uri == f.uri && it.isReadPermission
+            }
+        }
+        // 清理已失效授权的文件夹
+        folders.filter { it !in valid }.forEach {
+            settings.removeFolder(it.uri)
+            FolderScanner.clearCache(app, it.uri)
+        }
+        if (valid.isEmpty()) {
+            _state.update {
+                it.copy(
+                    loading = false,
+                    error = "文件夹授权已失效，请重新选择动画文件夹",
+                )
+            }
+            return
+        }
+        // 先用上次的扫描缓存把首页铺出来，真正的扫描放后台，启动不用干等
+        val cached = ArrayList<VideoItem>()
+        val counts = LinkedHashMap<String, Int>()
+        valid.forEach { folder ->
+            val vids = FolderScanner.loadCache(app, folder.uri).orEmpty()
+                .map { v -> v.copy(folderName = folder.name) }
+            counts[folder.uri.toString()] = vids.size
+            cached.addAll(vids)
+        }
+        val pid = settings.settings.first().activeProfileId
+        val saved = settings.progress(pid).first()
+        val mode = settings.settings.first().sortMode
+        val ordered = cached.sortedFor(mode)
+        val savedIndex = ordered.indexOfFirst { it.uri.toString() == saved.videoUri }
+        _state.update {
+            it.copy(
+                loading = false,
+                folders = valid,
+                folderCounts = counts,
+                videos = ordered,
+                scanning = true,
+                error = null,
+                startIndex = if (savedIndex >= 0) savedIndex else 0,
+                startPositionMs = if (savedIndex >= 0) saved.positionMs else 0L,
+                lastDurationMs = if (savedIndex >= 0) saved.durationMs else 0L,
+                canResume = savedIndex >= 0,
+            )
+        }
+        startScan(valid)
+    }
+
+    /** 启动 / 切换文件夹后的扫描任务；同一时间只保留一个。 */
+    private fun startScan(folders: List<SavedFolder>, force: Boolean = true) {
+        if (folders.isEmpty()) return
+        if (!force && scanJob?.isActive == true) return
+        scanJob?.cancel()
+        lastScanStartMs = System.currentTimeMillis()
+        _state.update { it.copy(scanning = true, error = null, folders = folders) }
+        scanJob = viewModelScope.launch { scanAll(folders) }
+    }
+
+    /** 回到前台时刷新：启动时 restore 已经扫过的话，2 秒内不重复扫描。 */
+    fun onForeground() {
+        if (scanJob?.isActive == true) return
+        if (System.currentTimeMillis() - lastScanStartMs < 2_000L) return
+        startScan(_state.value.folders, force = true)
+    }
+
+    /** 添加一个动画文件夹（可多次添加，累加成播放列表）。 */
+    fun addFolder(uri: Uri) {
+        val app = getApplication<Application>()
+        try {
+            app.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        } catch (_: SecurityException) {
+            // Some providers do not support persistable permissions.
+        }
+        val name = folderName(uri)
+        viewModelScope.launch {
+            settings.addFolder(uri, name)
+            val folders = settings.folders.first()
+            _state.update {
+                it.copy(
+                    loading = false,
+                    folders = folders,
+                    error = null,
+                )
+            }
+            startScan(folders)
+        }
+    }
+
+    fun removeFolder(uri: Uri) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            settings.removeFolder(uri)
+            FolderScanner.clearCache(app, uri)
+            val folders = settings.folders.first()
+            if (folders.isEmpty()) {
+                scanJob?.cancel()
+                _state.update {
+                    it.copy(
+                        folders = emptyList(),
+                        folderCounts = emptyMap(),
+                        videos = emptyList(),
+                        scanning = false,
+                        canResume = false,
+                        error = null,
+                    )
+                }
+            } else {
+                _state.update { it.copy(folders = folders) }
+                startScan(folders)
+            }
+        }
+    }
+
+    /** 清空所有文件夹，回到「重新选择文件夹」的初始状态。 */
+    fun removeAllFolders() {
+        val app = getApplication<Application>()
+        val oldFolders = _state.value.folders
+        viewModelScope.launch {
+            settings.clearFolders()
+            oldFolders.forEach { FolderScanner.clearCache(app, it.uri) }
+            scanJob?.cancel()
+            _state.update {
+                it.copy(
+                    folders = emptyList(),
+                    folderCounts = emptyMap(),
+                    videos = emptyList(),
+                    scanning = false,
+                    canResume = false,
+                    error = null,
+                )
+            }
+        }
+    }
+
+    fun rescan() {
+        startScan(_state.value.folders, force = true)
+    }
+
+    private suspend fun scanAll(folders: List<SavedFolder>) {
+        val app = getApplication<Application>()
+        val all = ArrayList<VideoItem>()
+        val counts = LinkedHashMap<String, Int>()
+        for (folder in folders) {
+            currentCoroutineContext().ensureActive()
+            val vids = FolderScanner.scan(app, folder.uri)
+                .map { it.copy(folderName = folder.name) }
+            FolderScanner.saveCache(app, folder.uri, vids)
+            counts[folder.uri.toString()] = vids.size
+            all.addAll(vids)
+        }
+        currentCoroutineContext().ensureActive()
+        if (all.isEmpty()) {
+            _state.update {
+                it.copy(
+                    scanning = false,
+                    folders = folders,
+                    folderCounts = counts,
+                    videos = emptyList(),
+                    canResume = false,
+                    error = "没有找到视频文件",
+                )
+            }
+            return
+        }
+        val pid = settings.settings.first().activeProfileId
+        val saved = settings.progress(pid).first()
+        val mode = settings.settings.first().sortMode
+        // 扫描结果先按家长选的排序方式整理，再定位断点
+        val ordered = all.sortedFor(mode)
+        all.clear()
+        all.addAll(ordered)
+        val savedIndex = all.indexOfFirst { it.uri.toString() == saved.videoUri }
+        _state.update { current ->
+            val same = current.videos.size == all.size &&
+                current.videos.indices.all { i ->
+                    val a = current.videos[i]
+                    val b = all[i]
+                    a.uri == b.uri && a.name == b.name && a.size == b.size &&
+                        a.lastModified == b.lastModified &&
+                        a.subtitleUri == b.subtitleUri &&
+                        a.folderName == b.folderName
+                }
+            current.copy(
+                scanning = false,
+                folders = folders,
+                folderCounts = counts,
+                // 内容没变化时保留原列表对象，避免封面全部重新加载
+                videos = if (same) current.videos else all,
+                error = null,
+                startIndex = if (savedIndex >= 0) savedIndex else 0,
+                startPositionMs = if (savedIndex >= 0) saved.positionMs else 0L,
+                lastDurationMs = if (savedIndex >= 0) saved.durationMs else 0L,
+                canResume = savedIndex >= 0,
+            )
+        }
+    }
+
+    fun saveProgress(videoUri: String, positionMs: Long, durationMs: Long) {
+        viewModelScope.launch { settings.saveProgress(videoUri, positionMs, durationMs) }
+        val videos = _state.value.videos
+        val index = videos.indexOfFirst { it.uri.toString() == videoUri }
+        if (index >= 0) {
+            _state.value = _state.value.copy(
+                startIndex = index,
+                startPositionMs = positionMs,
+                lastDurationMs = if (durationMs > 0) durationMs else _state.value.lastDurationMs,
+            )
+        }
+    }
+
+    /** 从指定视频开始播放（宝宝在封面墙点选）；这一集看过一半就接着上次的位置。 */
+    fun playAt(index: Int) {
+        val state = _state.value
+        val item = state.videos.getOrNull(index) ?: return
+        val saved = state.videoProgress[item.uri.toString()]
+        val resumeMs = if (saved != null && saved.isResumable) saved.positionMs else 0L
+        val durationMs = saved?.durationMs ?: 0L
+        _state.value = state.copy(
+            startIndex = index,
+            startPositionMs = resumeMs,
+            lastDurationMs = durationMs,
+            canResume = true,
+        )
+        viewModelScope.launch {
+            settings.saveProgress(item.uri.toString(), resumeMs, durationMs)
+        }
+    }
+
+    fun setSortMode(mode: SortMode) = viewModelScope.launch { settings.setSortMode(mode) }
+
+    // ---- 局域网手机遥控 ----
+
+    private suspend fun startRemoteServer() {
+        stopRemoteServer()
+        if (settings.settings.first().remoteCode.isBlank()) settings.regenerateRemoteCode()
+        val server = LanRemoteServer(
+            preferredPort = LanRemoteServer.DEFAULT_PORT,
+            codeProvider = { _state.value.settings.remoteCode },
+            stateProvider = { RemoteControlHub.currentState() },
+            commandSink = { command -> RemoteControlHub.send(command) },
+        )
+        val started = withContext(Dispatchers.IO) { server.start() }
+        if (started) {
+            remoteServer = server
+            _state.update {
+                it.copy(
+                    remoteRunning = true,
+                    remotePort = server.actualPort,
+                    remoteError = null,
+                    remoteAddresses = LanAddresses.ipv4(),
+                )
+            }
+        } else {
+            _state.update {
+                it.copy(
+                    remoteRunning = false,
+                    remotePort = 0,
+                    remoteError = server.error ?: "遥控服务启动失败",
+                    remoteAddresses = emptyList(),
+                )
+            }
+        }
+    }
+
+    private fun stopRemoteServer() {
+        runCatching { remoteServer?.stop() }
+        remoteServer = null
+        _state.update {
+            it.copy(
+                remoteRunning = false,
+                remotePort = 0,
+                remoteError = null,
+                remoteAddresses = emptyList(),
+            )
+        }
+    }
+
+    fun setRemoteEnabled(enabled: Boolean) =
+        viewModelScope.launch { settings.setRemoteEnabled(enabled) }
+
+    fun regenerateRemoteCode() =
+        viewModelScope.launch { settings.regenerateRemoteCode() }
+
+    // ---- 家长设置 ----
+
+    fun setScaleMode(mode: ScaleMode) = viewModelScope.launch { settings.setScaleMode(mode) }
+
+    fun setVolumeLimitPercent(percent: Int) =
+        viewModelScope.launch { settings.setVolumeLimitPercent(percent) }
+
+    fun setDailyLimitMinutes(minutes: Int) =
+        viewModelScope.launch { settings.setDailyLimitMinutes(minutes) }
+
+    fun setChildLockEnabled(enabled: Boolean) =
+        viewModelScope.launch { settings.setChildLockEnabled(enabled) }
+
+    fun setParentPin(pin: String?, question: String? = null, answer: String? = null) =
+        viewModelScope.launch { settings.setParentPin(pin, question, answer) }
+
+    fun setLoopPlaylist(enabled: Boolean) =
+        viewModelScope.launch { settings.setLoopPlaylist(enabled) }
+
+    fun setSwipeUpIsNext(enabled: Boolean) =
+        viewModelScope.launch { settings.setSwipeUpIsNext(enabled) }
+
+    fun setContinuousRestMinutes(minutes: Int) =
+        viewModelScope.launch { settings.setContinuousRestMinutes(minutes) }
+
+    fun setEyeCareMode(enabled: Boolean) =
+        viewModelScope.launch { settings.setEyeCareMode(enabled) }
+
+    fun setPlaybackSpeed(speed: Float) =
+        viewModelScope.launch { settings.setPlaybackSpeed(speed) }
+
+    fun setMonoAudio(enabled: Boolean) =
+        viewModelScope.launch { settings.setMonoAudio(enabled) }
+
+    fun setLimitLoudness(enabled: Boolean) =
+        viewModelScope.launch { settings.setLimitLoudness(enabled) }
+
+    fun setKeepPlayingScreenOff(enabled: Boolean) =
+        viewModelScope.launch { settings.setKeepPlayingScreenOff(enabled) }
+
+    fun setAllowedHours(startHour: Int, endHour: Int) =
+        viewModelScope.launch { settings.setAllowedHours(startHour, endHour) }
+
+    fun addUsageSeconds(seconds: Long) =
+        viewModelScope.launch {
+            settings.addUsageSeconds(
+                LocalDate.now().toString(),
+                seconds,
+                _state.value.settings.activeProfileId,
+            )
+        }
+
+    fun resetTodayUsage() =
+        viewModelScope.launch {
+            settings.resetUsage(
+                LocalDate.now().toString(),
+                _state.value.settings.activeProfileId,
+            )
+        }
+
+    // ---- 系列分组 / 宝宝档案 ----
+
+    fun setGroupBySeries(enabled: Boolean) =
+        viewModelScope.launch { settings.setGroupBySeries(enabled) }
+
+    fun setAutoSubtitle(enabled: Boolean) =
+        viewModelScope.launch { settings.setAutoSubtitle(enabled) }
+
+    fun setWakeWordEnabled(enabled: Boolean) =
+        viewModelScope.launch { settings.setWakeWordEnabled(enabled) }
+
+    fun setWakeWord(word: String) =
+        viewModelScope.launch { settings.setWakeWord(word) }
+
+    fun addProfile(name: String) = viewModelScope.launch { settings.addProfile(name) }
+
+    fun renameProfile(id: String, name: String) =
+        viewModelScope.launch { settings.renameProfile(id, name) }
+
+    fun removeProfile(id: String) = viewModelScope.launch {
+        val wasActive = _state.value.settings.activeProfileId == id
+        settings.removeProfile(id)
+        if (wasActive) repositionFromSaved()
+    }
+
+    fun setActiveProfile(id: String) = viewModelScope.launch {
+        settings.setActiveProfile(id)
+        repositionFromSaved()
+    }
+
+    /** 切换宝宝档案后，直接用当前列表按新档案的进度重新定位断点，无需重扫。 */
+    private suspend fun repositionFromSaved() {
+        val pid = settings.settings.first().activeProfileId
+        val saved = settings.progress(pid).first()
+        _state.update { current ->
+            val idx = current.videos.indexOfFirst { it.uri.toString() == saved.videoUri }
+            current.copy(
+                startIndex = if (idx >= 0) idx else 0,
+                startPositionMs = if (idx >= 0) saved.positionMs else 0L,
+                lastDurationMs = if (idx >= 0) saved.durationMs else 0L,
+                canResume = idx >= 0,
+            )
+        }
+    }
+
+    /** 恢复出厂设置：清空所有设置 / 进度 / 观看记录，以及封面和扫描缓存。 */
+    fun factoryReset() {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val oldFolders = _state.value.folders
+            scanJob?.cancel()
+            settings.factoryReset()
+            // 密码错误计数也一起清掉，重置后家长能正常输入新密码
+            PinAttempts.reset(app)
+            // 先切到空首页，让旧的封面加载任务随页面销毁，再清缓存
+            _state.value = HomeUiState(loading = false)
+            oldFolders.forEach { FolderScanner.clearCache(app, it.uri) }
+            runCatching { ThumbnailLoader.get(app).clearDiskCache() }
+        }
+    }
+
+    private fun folderName(uri: Uri): String {
+        val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull().orEmpty()
+        val tail = docId.substringAfterLast(':').substringAfterLast('/')
+        return tail.ifBlank { "动画文件夹" }
+    }
+
+    override fun onCleared() {
+        runCatching { remoteServer?.stop() }
+        remoteServer = null
+        super.onCleared()
+    }
+}
