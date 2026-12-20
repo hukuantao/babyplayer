@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     kotlin("jvm") version "2.0.21"
     id("org.openjfx.javafxplugin") version "0.1.0"
@@ -5,7 +7,12 @@ plugins {
 }
 
 group = "com.babyplayer"
-version = "0.3.0"
+// 与安卓端共用仓库根目录的 version.properties
+val versionProps = Properties().apply {
+    val file = rootProject.file("../version.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+version = versionProps.getProperty("versionName", "0.0.1")
 
 repositories {
     mavenCentral()

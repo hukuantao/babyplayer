@@ -94,6 +94,8 @@ fun HomeScreen(
     onRescan: () -> Unit,
     onOpenSettings: () -> Unit,
     onPlayAt: (Int) -> Unit,
+    onOpenUpdate: (String) -> Unit = {},
+    onSkipUpdate: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val thumbnailLoader = remember(context) { ThumbnailLoader.get(context) }
@@ -196,6 +198,17 @@ fun HomeScreen(
                     contentDescription = null,
                     modifier = Modifier.height(96.dp),
                 )
+            }
+            state.availableUpdate?.let { update ->
+                item(key = "update_banner") {
+                    UpdateBanner(
+                        versionName = update.versionName,
+                        onOpen = {
+                            onOpenUpdate(update.apkUrl ?: update.releaseUrl)
+                        },
+                        onSkip = { onSkipUpdate(update.versionName) },
+                    )
+                }
             }
             item {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1282,5 +1295,46 @@ private fun BigButton(
         Icon(icon, contentDescription = null, modifier = Modifier.size(28.dp))
         Spacer(Modifier.width(10.dp))
         Text(text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** 首页顶部的「发现新版本」提示条：更新或忽略，不打断宝宝看动画。 */
+@Composable
+private fun UpdateBanner(
+    versionName: String,
+    onOpen: () -> Unit,
+    onSkip: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = Color(0xFFFFEFD8),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "发现新版本 v$versionName",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF4E342E),
+                )
+                Text(
+                    "手机商店没提示的话，可以点这里手动更新",
+                    fontSize = 12.sp,
+                    color = SoftBrown,
+                )
+            }
+            TextButton(modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp)), onClick = onSkip) {
+                Text("忽略", color = SoftBrown, fontSize = 13.sp)
+            }
+            TextButton(modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp)), onClick = onOpen) {
+                Text("去更新", color = Color(0xFFE8590C), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            }
+        }
     }
 }

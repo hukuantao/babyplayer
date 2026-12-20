@@ -49,6 +49,8 @@ class SettingsStore(private val context: Context) {
     private val sortModeKey = stringPreferencesKey("sort_mode")
     private val remoteEnabledKey = booleanPreferencesKey("lan_remote_enabled")
     private val remoteCodeKey = stringPreferencesKey("lan_remote_code")
+    private val skippedUpdateVersionKey = stringPreferencesKey("skipped_update_version")
+    private val lastUpdateCheckKey = longPreferencesKey("last_update_check_ms")
 
     // 档案相关的进度 / 时长键按档案 id 分开存，避免两个宝宝互相覆盖
     private fun profileKey(base: String, profileId: String) =
@@ -195,6 +197,8 @@ class SettingsStore(private val context: Context) {
             },
             remoteEnabled = prefs[remoteEnabledKey] ?: false,
             remoteCode = prefs[remoteCodeKey].orEmpty(),
+            skippedUpdateVersion = prefs[skippedUpdateVersionKey]?.takeIf { it.isNotBlank() },
+            lastUpdateCheckMs = prefs[lastUpdateCheckKey] ?: 0L,
         )
     }
 
@@ -498,6 +502,20 @@ class SettingsStore(private val context: Context) {
     suspend fun regenerateRemoteCode() {
         context.playerDataStore.edit { prefs ->
             prefs[remoteCodeKey] = generateRemoteCode()
+        }
+    }
+
+    /** 家长选择「忽略这个版本」，之后不再提示同一个版本。 */
+    suspend fun skipUpdateVersion(version: String) {
+        context.playerDataStore.edit { prefs ->
+            prefs[skippedUpdateVersionKey] = version
+        }
+    }
+
+    /** 记录本次检查更新的时间。 */
+    suspend fun markUpdateChecked(atMs: Long = System.currentTimeMillis()) {
+        context.playerDataStore.edit { prefs ->
+            prefs[lastUpdateCheckKey] = atMs
         }
     }
 

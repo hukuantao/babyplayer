@@ -1,8 +1,21 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// 版本号唯一来源：仓库根目录的 version.properties。
+// CI 发布时会传 -PappVersion=<tag>（以及由 tag 推导的 -PappVersionCode），本地打包用文件里的值。
+val versionProps = Properties().apply {
+    val file = rootProject.file("version.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+val appVersionName = (project.findProperty("appVersion") as String?)?.removePrefix("v")
+    ?: versionProps.getProperty("versionName", "0.0.1")
+val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull()
+    ?: versionProps.getProperty("versionCode", "1").toInt()
 
 android {
     namespace = "com.babyplayer.app"
@@ -12,8 +25,8 @@ android {
         applicationId = "com.babyplayer.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
     }
 
     buildTypes {

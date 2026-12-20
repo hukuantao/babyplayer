@@ -108,6 +108,10 @@ data class AppSettings(
     val remoteEnabled: Boolean = false,
     // 4 位遥控码（空字符串 = 首次开启时自动生成）
     val remoteCode: String = "",
+    // 家长选择「忽略这个版本」时记下版本号，不再提示同一个版本
+    val skippedUpdateVersion: String? = null,
+    // 上次检查更新的时间（毫秒时间戳），用于限制自动检查频率
+    val lastUpdateCheckMs: Long = 0L,
 ) {
     val activeProfile: ChildProfile
         get() = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.first()

@@ -54,6 +54,7 @@ import com.babyplayer.app.data.AppSettings
 import com.babyplayer.app.data.ScaleMode
 import com.babyplayer.app.data.SortMode
 import com.babyplayer.app.data.ThumbnailLoader
+import com.babyplayer.app.update.UpdateInfo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -98,6 +99,13 @@ fun ParentSettingsScreen(
     remoteAddresses: List<String> = emptyList(),
     onSetRemoteEnabled: (Boolean) -> Unit = {},
     onRegenerateRemoteCode: () -> Unit = {},
+    appVersionName: String = "",
+    updateChecking: Boolean = false,
+    updateMessage: String? = null,
+    availableUpdate: UpdateInfo? = null,
+    onCheckUpdate: () -> Unit = {},
+    onOpenUpdate: (String) -> Unit = {},
+    onSkipUpdate: (String) -> Unit = {},
     onBack: () -> Unit,
 ) {
     var showSetPin by remember { mutableStateOf(false) }
@@ -833,6 +841,77 @@ fun ParentSettingsScreen(
                         fontSize = 13.sp,
                         color = SoftBrown,
                     )
+                }
+            }
+
+            // 关于与更新
+            item(key = "about") {
+                SectionCard("关于与更新") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "当前版本 v${appVersionName.ifBlank { "—" }}",
+                            fontSize = 15.sp,
+                            color = Color(0xFF4E342E),
+                        )
+                        TextButton(
+                            modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp)),
+                            enabled = !updateChecking,
+                            onClick = onCheckUpdate,
+                        ) {
+                            Text(
+                                if (updateChecking) "检查中…" else "检查更新",
+                                color = SunOrange,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+
+                    if (availableUpdate != null) {
+                        Text(
+                            "发现新版本 v${availableUpdate.versionName}",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFE8590C),
+                        )
+                        if (availableUpdate.notes.isNotBlank()) {
+                            Text(
+                                availableUpdate.notes.take(300),
+                                fontSize = 13.sp,
+                                color = SoftBrown,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            TextButton(
+                                modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp)),
+                                onClick = { onSkipUpdate(availableUpdate.versionName) },
+                            ) {
+                                Text("忽略这个版本", color = SoftBrown, fontSize = 13.sp)
+                            }
+                            TextButton(
+                                modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp)),
+                                onClick = {
+                                    onOpenUpdate(
+                                        availableUpdate.apkUrl ?: availableUpdate.releaseUrl,
+                                    )
+                                },
+                            ) {
+                                Text("下载更新", color = SunOrange, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    } else {
+                        Text(
+                            updateMessage ?: "启动时会自动检查新版本，有新功能会在这里提示。",
+                            fontSize = 13.sp,
+                            color = SoftBrown,
+                        )
+                    }
                 }
             }
 

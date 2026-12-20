@@ -20,10 +20,13 @@ import com.babyplayer.app.data.ThumbnailLoader
 import com.babyplayer.app.data.VideoItem
 import com.babyplayer.app.data.VideoProgress
 import com.babyplayer.app.data.sortedFor
+import com.babyplayer.app.update.UpdateChecker
+import com.babyplayer.app.update.UpdateInfo
 import com.babyplayer.remote.LanAddresses
 import com.babyplayer.remote.LanRemoteServer
 import com.babyplayer.remote.RemoteControlHub
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -63,6 +66,13 @@ data class HomeUiState(
     val remotePort: Int = 0,
     val remoteError: String? = null,
     val remoteAddresses: List<String> = emptyList(),
+    // 当前安装的版本号（来自 versionName）
+    val appVersionName: String = "",
+    val updateChecking: Boolean = false,
+    // 有可用的新版本时非空，首页显示一条提示，家长设置里可查看详情
+    val availableUpdate: UpdateInfo? = null,
+    // 手动检查后的即时结果（已是最新 / 检查失败），只在设置页显示
+    val updateMessage: String? = null,
 ) {
     /** 按系列分组后的播放列表；未开启分组时每个视频自成一系。 */
     val seriesGroups: List<SeriesGroup>
@@ -96,7 +106,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var lastScanStartMs = 0L
     private var remoteServer: LanRemoteServer? = null
 
+    private val appVersion: String = runCatching {
+        application.packageManager.getPackageInfo(application.packageName, 0).versionName
+    }.getOrNull().orEmpty()
+
     init {
+        _state.update { it.copy(appVersionName = appVersion) }
         viewModelScope.launch { restore() }
         viewModelScope.launch {
             settings.settings.collect { s -> _state.update { it.copy(settings = s) } }
@@ -147,7 +162,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (enabled) startRemoteServer() else stopRemoteServer()
                 }
         }
+        // 自动检查更新：启动后隔一会儿查一次，6 小时内不重复查
+        viewModelScope.launch {
+            delay(1500)
+            val last = settings.settings.first().lastUpdateCheckMs
+            if (System.currentTimeMillis() - last > AUTO_CHECK_INTERVAL_MS) checkForUpdate()
+        }
     }
+
+    /** 检查 GitHub Releases 是否有新版本；[manual] 为 true 时把结果反馈到设置页。 */
+    fun checkForUpdate(manual: Boolean = false) {
+        if (_state.value.updateChecking) return
+        if (!manual && appVersion.isBlank()) return
+        viewModelScope.launch {
+            _state.update { it.copy(updateChecking = true, updateMessage = null) }
+            val result = runCatching {
+                withContext(Dispatchers.IO) { UpdateChecker.check(appVersion) }
+            }
+            settings.markUpdateChecked()
+            result.fold(
+                onSuccess = { info ->
+                    val skipped = _state.value.settings.skippedUpdateVersion
+                    val show = info != null && info.versionName != skipped
+                    _state.update {
+                        it.copy(
+                            updateChecking = false,
+                            availableUpdate = if (show) info else null,
+                            updateMessage = when {
+                                !manual -> null
+                                info == null -> "已是最新版本（v$appVersion）"
+                                !show -> "v${info.versionName} 已忽略，可稍后再检查"
+                                else -> null
+                            },
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _state.update {
+                        it.copy(
+                            updateChecking = false,
+                            updateMessage = if (manual) {
+                                "检查失败：${error.message ?: "网络不可用"}"
+                            } else {
+                                it.updateMessage
+                            },
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    /** 家长选择忽略这个版本，之后不再提示；下次发版仍会提示。 */
+    fun skipUpdateVersion(version: String) =
+        viewModelScope.launch {
+            settings.skipUpdateVersion(version)
+            _state.update { it.copy(availableUpdate = null, updateMessage = null) }
+        }
+
+    /** 关掉首页的更新提示（只在本次会话隐藏，不写入忽略）。 */
+    fun dismissUpdate() = _state.update { it.copy(availableUpdate = null) }
 
     /** 按当前排序方式重排已有列表，保持「上次观看」定位不丢。 */
     private fun resortVideos(mode: SortMode) {
@@ -589,5 +663,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         runCatching { remoteServer?.stop() }
         remoteServer = null
         super.onCleared()
+    }
+
+    companion object {
+        // 自动检查更新的最小间隔：6 小时
+        private const val AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
     }
 }

@@ -1,5 +1,7 @@
 package com.babyplayer.app
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -47,6 +49,14 @@ private fun BabyPlayerApp() {
 
     val today = LocalDate.now().toString()
     val usedToday = if (state.usage.date == today) state.usage.seconds else 0L
+
+    // 用浏览器打开 Release 页 / APK 下载地址；打不开时给个提示，避免点了没反应
+    val openUpdateUrl: (String) -> Unit = { url ->
+        val opened = runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }.isSuccess
+        if (!opened) Toast.makeText(context, "无法打开浏览器，请手动访问 GitHub 下载", Toast.LENGTH_LONG).show()
+    }
 
     // 每次启动 / 回到前台都重新扫描文件夹，自动发现新增的动画
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -128,6 +138,13 @@ private fun BabyPlayerApp() {
                 remoteAddresses = state.remoteAddresses,
                 onSetRemoteEnabled = { viewModel.setRemoteEnabled(it) },
                 onRegenerateRemoteCode = { viewModel.regenerateRemoteCode() },
+                appVersionName = state.appVersionName,
+                updateChecking = state.updateChecking,
+                updateMessage = state.updateMessage,
+                availableUpdate = state.availableUpdate,
+                onCheckUpdate = { viewModel.checkForUpdate(manual = true) },
+                onOpenUpdate = openUpdateUrl,
+                onSkipUpdate = { viewModel.skipUpdateVersion(it) },
                 onBack = { screen = "home" },
             )
         }
@@ -151,6 +168,8 @@ private fun BabyPlayerApp() {
                         screen = "settings"
                     }
                 },
+                onOpenUpdate = openUpdateUrl,
+                onSkipUpdate = { viewModel.skipUpdateVersion(it) },
             )
         }
     }
