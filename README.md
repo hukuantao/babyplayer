@@ -162,12 +162,11 @@ Kotlin + Jetpack Compose + Media3 ExoPlayer + VerticalPager + DataStore + SAF。
 
 ```properties
 versionName=0.3.1
-versionCode=4
 ```
 
-- 安卓 `app/build.gradle.kts` 读取它；发版时改 versionName（与 tag 一致）并把 versionCode +1。
-- 打 tag 时 Release workflow 会用 tag 覆盖 `versionName`，并由 tag 推导 `versionCode`（`major*10000 + minor*100 + patch`，例如 v0.3.1 → 301），所以 tag 和包内版本不会不一致。
-- 本地打包沿用文件里的版本号，方便先构建再打 tag。
+- 发版时只改 `versionName`，与 tag 保持一致。
+- `versionCode` 不手写，统一由 `versionName` 推导：`major*10000 + minor*100 + patch`（v0.3.1 → 301）。本地包和 CI 包用同一套规则，可以互相覆盖安装。
+- 打 tag 时 Release workflow 会用 tag 覆盖 `versionName`，所以 tag 和包内版本不会不一致。
 
 ## 自动构建与发版
 

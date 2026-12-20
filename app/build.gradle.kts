@@ -7,15 +7,28 @@ plugins {
 }
 
 // 版本号唯一来源：仓库根目录的 version.properties。
-// CI 发布时会传 -PappVersion=<tag>（以及由 tag 推导的 -PappVersionCode），本地打包用文件里的值。
+// CI 发布时会传 -PappVersion=<tag>，本地打包用文件里的值；
+// versionCode 一律由 versionName 推导（major*10000 + minor*100 + patch），
+// 保证本地包和 CI 包互相可覆盖安装。
 val versionProps = Properties().apply {
     val file = rootProject.file("version.properties")
     if (file.exists()) file.inputStream().use { load(it) }
 }
 val appVersionName = (project.findProperty("appVersion") as String?)?.removePrefix("v")
     ?: versionProps.getProperty("versionName", "0.0.1")
+
+fun versionCodeOf(version: String): Int {
+    val parts = version.split('.', '-', '+', '_').mapNotNull { part ->
+        part.takeWhile { it.isDigit() }.toIntOrNull()
+    }
+    val major = parts.getOrElse(0) { 0 }
+    val minor = parts.getOrElse(1) { 0 }
+    val patch = parts.getOrElse(2) { 0 }
+    return major * 10000 + minor * 100 + patch
+}
+
 val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull()
-    ?: versionProps.getProperty("versionCode", "1").toInt()
+    ?: versionCodeOf(appVersionName).takeIf { it > 0 } ?: 1
 
 android {
     namespace = "com.babyplayer.app"
