@@ -2,6 +2,10 @@
 
 给 0–4 岁宝宝看离线动画的安卓播放器（手机 / 平板 / 电视）。
 
+[![CI](https://github.com/hukuantao/babyplayer/actions/workflows/ci.yml/badge.svg)](https://github.com/hukuantao/babyplayer/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/hukuantao/babyplayer)](https://github.com/hukuantao/babyplayer/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 ![首页截图](docs/screenshot-home.png)
 
 > 技术栈：Kotlin + Jetpack Compose + Media3 ExoPlayer（安卓）；局域网遥控为纯 JDK 实现，安卓与电脑端共用。
@@ -140,13 +144,45 @@ export TMP='D:/AICoding/.android-dev/tmp'
 - 密码用屏幕上的数字键盘输入；电视上不支持输入中文密保答案，忘记密码时请用「恢复出厂设置」。
 - 调试包可以用 `adb shell settings put global babyplayer_force_tv 1` 强制打开电视交互（正式包无效）。
 
+### 检查更新
+
+- 启动 1.5 秒后自动检查一次 GitHub Releases，6 小时内不重复请求。
+- 有新版本时首页顶部出现「发现新版本」提示条，点「去更新」用浏览器打开 Release 页；点「忽略」只隐藏本次提示。
+- 家长设置 →「关于与更新」可看当前版本、手动检查、忽略某个版本、下载更新。
+- 只读取公开的 GitHub API，不上报任何设备信息；检查失败只影响提示，不影响播放。
+
 ## 技术栈
 
 Kotlin + Jetpack Compose + Media3 ExoPlayer + VerticalPager + DataStore + SAF。
-无网络权限，全部离线播放。
+视频全部离线播放；网络权限只用于局域网遥控和检查更新。
+
+## 版本管理
+
+版本号只有一个来源：仓库根目录的 `version.properties`。
+
+```properties
+versionName=0.3.1
+versionCode=4
+```
+
+- 安卓 `app/build.gradle.kts` 读取它；发版时改 versionName（与 tag 一致）并把 versionCode +1。
+- 打 tag 时 Release workflow 会用 tag 覆盖 `versionName`，并由 tag 推导 `versionCode`（`major*10000 + minor*100 + patch`，例如 v0.3.1 → 301），所以 tag 和包内版本不会不一致。
+- 本地打包沿用文件里的版本号，方便先构建再打 tag。
+
+## 自动构建与发版
+
+| 工作流 | 触发 | 做什么 |
+| --- | --- | --- |
+| [CI](.github/workflows/ci.yml) | push 到 main、PR、手动 | 构建 debug APK（上传 artifact 保留 14 天）、编译 JavaFX 电脑版 |
+| [Release](.github/workflows/release.yml) | push `v*` tag、手动 | 按 tag 版本构建 APK，生成 sha256，创建或更新 GitHub Release 并上传 |
 
 ## 版本
 
+- 0.3.1：版本号集中管理（version.properties）、启动自动检查更新与首页提示、GitHub Actions 自动构建与发版。
 - 0.3.0：局域网手机遥控（安卓平板 + Windows 电脑版通用）、Windows 电脑桌面版。
 - 0.2.0（versionCode 2）：每集独立进度、接着看卡片、动画排序、电视遥控器支持、密码错误锁定、封面墙懒加载。
 - 0.1.0（versionCode 1）：可运行骨架。
+
+## 许可证
+
+[MIT](LICENSE) © 2026 hukuantao
