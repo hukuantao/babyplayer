@@ -1,0 +1,126 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发布的 tag（留空则只构建、不发 Release，例如 v0.3.1）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build APK and publish release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK components
+        run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "platform-tools" > /dev/null
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Resolve version
+        id: v
+        run: |
+          set -euo pipefail
+          INPUT_TAG="${{ inputs.tag }}"
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG=""
+          fi
+          if [ -n "$TAG" ]; then
+            VERSION="${TAG#v}"
+          else
+            VERSION="$(grep -E '^versionName=' version.properties | cut -d= -f2 | tr -d '[:space:]')"
+          fi
+          CODE="$(echo "$VERSION" | awk -F. '{printf "%d", ($1*10000)+($2*100)+$3}')"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          echo "发布版本 v$VERSION (versionCode $CODE)"
+
+      - name: Build APK
+        run: |
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace \
+            -PappVersion=${{ steps.v.outputs.version }} \
+            -PappVersionCode=${{ steps.v.outputs.code }}
+
+      - name: Verify and rename APK
+        run: |
+          set -euo pipefail
+          SRC=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$SRC"
+          OUT="BabyPlayer-${{ steps.v.outputs.version }}-debug.apk"
+          cp "$SRC" "$OUT"
+          ls -lh "$OUT"
+          sha256sum "$OUT" | tee "BabyPlayer-${{ steps.v.outputs.version }}-debug.apk.sha256"
+          # 确认版本号真的写进了包（避免 tag 和包内版本不一致）
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)"
+          "$BT/aapt2" dump badging "$OUT" | head -1
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BabyPlayer-${{ steps.v.outputs.version }}-debug-apk
+          path: |
+            BabyPlayer-${{ steps.v.outputs.version }}-debug.apk
+            BabyPlayer-${{ steps.v.outputs.version }}-debug.apk.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag' || inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.v.outputs.tag }}"
+          VERSION="${{ steps.v.outputs.version }}"
+          APK="BabyPlayer-${VERSION}-debug.apk"
+          cat > release-notes.md <<EOF
+          ## 下载
+
+          - \`${APK}\`：安卓安装包（debug 签名，可直接覆盖安装旧版本）
+          - 校验：\`sha256sum ${APK}\` 与 \`${APK}.sha256\` 对比
+
+          ## 安装
+
+          1. 下载上面两个文件到手机 / 平板
+          2. 点击 APK 安装，允许「安装未知来源应用」
+          3. 已安装旧版本的，直接覆盖安装即可，设置与播放记录会保留
+          EOF
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" "$APK.sha256" --clobber
+          else
+            gh release create "$TAG" "$APK" "$APK.sha256" \
+              --title "BabyPlayer ${VERSION}" \
+              --notes-file release-notes.md
+          fi
+          echo "Release: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
