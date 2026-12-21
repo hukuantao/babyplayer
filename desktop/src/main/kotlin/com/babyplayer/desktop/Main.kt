@@ -559,6 +559,14 @@ class BabyPlayerDesktopApp : Application() {
             RemoteCommand.SEEK_TO -> command.value?.let { seekTo(it.toLong()) }
             RemoteCommand.REPLAY -> replay()
             RemoteCommand.MUTE_TOGGLE -> toggleMute()
+            RemoteCommand.SET_LOOP -> {
+                settings.loopPlaylist = (command.value ?: 0) != 0
+                publishRemoteState()
+            }
+            RemoteCommand.TOGGLE_LOOP -> {
+                settings.loopPlaylist = !settings.loopPlaylist
+                publishRemoteState()
+            }
         }
     }
 
@@ -581,6 +589,7 @@ class BabyPlayerDesktopApp : Application() {
                 volumeLimitPercent = 100,
                 muted = player?.isMute == true,
                 deviceName = "宝宝播放器 · 电脑版",
+                loop = settings.loopPlaylist,
             ),
         )
     }

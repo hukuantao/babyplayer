@@ -108,6 +108,12 @@ data class AppSettings(
     val remoteEnabled: Boolean = false,
     // 4 位遥控码（空字符串 = 首次开启时自动生成）
     val remoteCode: String = "",
+    // 距离保护：播放时用前置摄像头检测孩子到屏幕的距离，过近时黑屏
+    val distanceGuardEnabled: Boolean = false,
+    // 触发黑屏的距离（厘米），20～300
+    val distanceGuardThresholdCm: Int = 40,
+    // 黑屏时长按多少秒可停止保护，2～10
+    val distanceGuardHoldSeconds: Int = 4,
     // 家长选择「忽略这个版本」时记下版本号，不再提示同一个版本
     val skippedUpdateVersion: String? = null,
     // 上次检查更新的时间（毫秒时间戳），用于限制自动检查频率

@@ -1,4 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">宝宝播放器</string>
+
+    <!-- 距离保护 -->
+    <string name="notification_channel_name">宝宝播放器距离保护</string>
+    <string name="notification_channel_desc">显示距离保护运行状态，并提供停止入口。</string>
+    <string name="notification_title">距离保护中</string>
+    <string name="notification_starting">正在启动前置摄像头…</string>
+    <string name="notification_text_distance">孩子约在 %1$d 厘米处</string>
+    <string name="notification_text_locked">屏幕已锁：孩子距离太近</string>
+    <string name="notification_text_searching">正在寻找人脸…</string>
+    <string name="notification_stop">停止保护</string>
+
+    <string name="toast_need_camera">需要相机权限才能检测距离</string>
+    <string name="toast_need_overlay">需要悬浮窗权限才能显示距离小窗和黑屏</string>
+    <string name="toast_camera_start_failed">无法启动前置摄像头：%1$s</string>
+    <string name="toast_overlay_failed">无法显示黑屏遮罩，请检查悬浮窗权限</string>
+
+    <string name="overlay_too_close">距离太近</string>
+    <string name="overlay_detail">请把屏幕拿远一些\n拉开距离后画面会自动恢复</string>
+    <string name="overlay_distance">当前约 %1$d 厘米</string>
+    <string name="overlay_hold_hint">家长长按画面 %1$d 秒可停止保护</string>
+    <string name="overlay_hold_countdown">继续按住 %1$d 秒可停止保护</string>
+
+    <string name="hud_distance">实时距离 %1$d 厘米</string>
+    <string name="hud_searching">正在寻找人脸…</string>
+    <string name="hud_content_description">实时观看距离小窗，可拖动</string>
 </resources>

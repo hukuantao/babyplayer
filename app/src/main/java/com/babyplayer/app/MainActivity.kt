@@ -1,8 +1,11 @@
 package com.babyplayer.app
 
 import android.content.Intent
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -10,11 +13,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -26,6 +31,9 @@ import com.babyplayer.app.ui.ParentSettingsScreen
 import com.babyplayer.app.ui.PinDialog
 import com.babyplayer.app.ui.PlayerScreen
 import com.babyplayer.app.ui.RemoteScreen
+import com.babyplayer.app.distance.DistanceGuardPrefs
+import com.babyplayer.app.distance.GuardRuntime
+import com.babyplayer.app.distance.GuardService
 import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
@@ -50,6 +58,30 @@ private fun BabyPlayerApp() {
 
     val today = LocalDate.now().toString()
     val usedToday = if (state.usage.date == today) state.usage.seconds else 0L
+
+    // 距离保护：把家长设置同步给摄像头服务，并只在播放页且有权限时运行
+    val guardEnabled = state.settings.distanceGuardEnabled
+    val guardThresholdCm = state.settings.distanceGuardThresholdCm
+    val guardHoldSeconds = state.settings.distanceGuardHoldSeconds
+    val guardState by GuardRuntime.state.collectAsStateWithLifecycle()
+    LaunchedEffect(guardThresholdCm, guardHoldSeconds) {
+        val prefs = DistanceGuardPrefs(context)
+        prefs.distanceThresholdCm = guardThresholdCm
+        prefs.holdToStopSeconds = guardHoldSeconds
+    }
+    DisposableEffect(guardEnabled, screen, state.videos.isNotEmpty()) {
+        val hasCamera = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.CAMERA,
+        ) == PackageManager.PERMISSION_GRANTED
+        val canRun = guardEnabled && screen == "player" && state.videos.isNotEmpty() &&
+            hasCamera && Settings.canDrawOverlays(context)
+        if (canRun) {
+            GuardService.start(context)
+        } else {
+            GuardService.stop(context)
+        }
+        onDispose { GuardService.stop(context) }
+    }
 
     // 用浏览器打开 Release 页 / APK 下载地址；打不开时给个提示，避免点了没反应
     val openUpdateUrl: (String) -> Unit = { url ->
@@ -94,6 +126,7 @@ private fun BabyPlayerApp() {
                     viewModel.factoryReset()
                     screen = "home"
                 },
+                onSetLoopPlaylist = { viewModel.setLoopPlaylist(it) },
             )
         }
 
@@ -139,6 +172,10 @@ private fun BabyPlayerApp() {
                 remoteAddresses = state.remoteAddresses,
                 onSetRemoteEnabled = { viewModel.setRemoteEnabled(it) },
                 onRegenerateRemoteCode = { viewModel.regenerateRemoteCode() },
+                onSetDistanceGuardEnabled = { viewModel.setDistanceGuardEnabled(it) },
+                onSetDistanceGuardThresholdCm = { viewModel.setDistanceGuardThresholdCm(it) },
+                onSetDistanceGuardHoldSeconds = { viewModel.setDistanceGuardHoldSeconds(it) },
+                guardState = guardState,
                 appVersionName = state.appVersionName,
                 updateChecking = state.updateChecking,
                 updateMessage = state.updateMessage,

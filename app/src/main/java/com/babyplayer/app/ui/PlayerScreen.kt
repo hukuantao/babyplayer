@@ -139,6 +139,7 @@ fun PlayerScreen(
     onExit: () -> Unit,
     onPinReset: () -> Unit,
     onFactoryReset: () -> Unit,
+    onSetLoopPlaylist: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -380,6 +381,14 @@ fun PlayerScreen(
                 player.seekTo(if (dur > 0) target.coerceAtMost(dur) else target)
                 controlsVisible = true
             }
+            RemoteCommand.SET_LOOP -> {
+                onSetLoopPlaylist((command.value ?: 0) != 0)
+                controlsVisible = true
+            }
+            RemoteCommand.TOGGLE_LOOP -> {
+                onSetLoopPlaylist(!currentSettings.loopPlaylist)
+                controlsVisible = true
+            }
         }
     }
 
@@ -413,6 +422,7 @@ fun PlayerScreen(
                     volumeLimitPercent = limitPercent,
                     muted = player.volume <= 0.001f,
                     deviceName = remoteDeviceName,
+                    loop = currentSettings.loopPlaylist,
                 ),
             )
             delay(400L)

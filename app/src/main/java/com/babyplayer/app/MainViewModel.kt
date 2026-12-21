@@ -613,6 +613,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun regenerateRemoteCode() =
         viewModelScope.launch { settings.regenerateRemoteCode() }
 
+    // ---- 距离保护 ----
+
+    fun setDistanceGuardEnabled(enabled: Boolean) =
+        viewModelScope.launch { settings.setDistanceGuardEnabled(enabled) }
+
+    fun setDistanceGuardThresholdCm(cm: Int) =
+        viewModelScope.launch { settings.setDistanceGuardThresholdCm(cm) }
+
+    fun setDistanceGuardHoldSeconds(seconds: Int) =
+        viewModelScope.launch { settings.setDistanceGuardHoldSeconds(seconds) }
+
     // ---- 家长设置 ----
 
     fun setScaleMode(mode: ScaleMode) = viewModelScope.launch { settings.setScaleMode(mode) }
@@ -725,6 +736,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val oldFolders = _state.value.folders
             scanJob?.cancel()
             settings.factoryReset()
+            com.babyplayer.app.distance.DistanceGuardPrefs(app).clear()
             // 密码错误计数也一起清掉，重置后家长能正常输入新密码
             PinAttempts.reset(app)
             // 先切到空首页，让旧的封面加载任务随页面销毁，再清缓存

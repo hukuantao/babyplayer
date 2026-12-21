@@ -118,6 +118,10 @@ fun RemoteScreen(
 
     var draggingSeek by remember { mutableStateOf<Float?>(null) }
     var draggingVolume by remember { mutableStateOf<Float?>(null) }
+    var holdSeekUntil by remember { mutableStateOf(0L) }
+    var holdVolumeUntil by remember { mutableStateOf(0L) }
+    var lastLiveSeek by remember { mutableStateOf(0L) }
+    var lastLiveVolume by remember { mutableStateOf(0L) }
 
     fun openCodeDialog(dev: DiscoveredDevice, message: String? = null) {
         codeDialogDevice = dev
@@ -175,7 +179,7 @@ fun RemoteScreen(
         scope.launch {
             when (val result = withContext(Dispatchers.IO) { client.send(action, value) }) {
                 is RemoteCallResult.Ok -> {
-                    state = result.state
+                    // 服务端回的是命令生效前的旧状态，不覆盖本地，交给轮询刷新，避免滑块回弹
                     statusText = "已连接"
                     statusOnline = true
                 }
@@ -250,7 +254,10 @@ fun RemoteScreen(
         while (true) {
             when (val result = withContext(Dispatchers.IO) { client.fetchState() }) {
                 is RemoteCallResult.Ok -> {
-                    state = result.state
+                    val now = System.currentTimeMillis()
+                    val keepSeek = draggingSeek != null || now < holdSeekUntil
+                    val keepVolume = draggingVolume != null || now < holdVolumeUntil
+                    state = mergeRemoteState(result.state, state, keepSeek, keepVolume)
                     statusText = "已连接"
                     statusOnline = true
                 }
@@ -269,7 +276,7 @@ fun RemoteScreen(
                     }
                 }
             }
-            delay(1000L)
+            delay(500L)
         }
     }
 
@@ -339,15 +346,34 @@ fun RemoteScreen(
                     statusOnline = statusOnline,
                     draggingSeek = draggingSeek,
                     draggingVolume = draggingVolume,
-                    onSeekDrag = { draggingSeek = it },
+                    onSeekDrag = { value ->
+                        draggingSeek = value
+                        val dur = state.durationMs
+                        val now = System.currentTimeMillis()
+                        if (dur > 0 && now - lastLiveSeek >= 120L) {
+                            lastLiveSeek = now
+                            holdSeekUntil = now + 700L
+                            send(RemoteCommand.SEEK_TO, (value / 1000f * dur).toInt())
+                        }
+                    },
                     onSeekCommit = { value ->
                         draggingSeek = null
+                        holdSeekUntil = System.currentTimeMillis() + 900L
                         val dur = state.durationMs
                         if (dur > 0) send(RemoteCommand.SEEK_TO, (value / 1000f * dur).toInt())
                     },
-                    onVolumeDrag = { draggingVolume = it },
+                    onVolumeDrag = { value ->
+                        draggingVolume = value
+                        val now = System.currentTimeMillis()
+                        if (now - lastLiveVolume >= 100L) {
+                            lastLiveVolume = now
+                            holdVolumeUntil = now + 600L
+                            send(RemoteCommand.SET_VOLUME, value.toInt().coerceIn(0, 100))
+                        }
+                    },
                     onVolumeCommit = { value ->
                         draggingVolume = null
+                        holdVolumeUntil = System.currentTimeMillis() + 800L
                         send(RemoteCommand.SET_VOLUME, value.toInt().coerceIn(0, 100))
                     },
                     onCommand = { action, value -> send(action, value) },
@@ -713,6 +739,14 @@ private fun RemoteControlPanel(
                         onCommand(RemoteCommand.SEEK_FORWARD, 10_000)
                     }
                 }
+                Spacer(Modifier.height(12.dp))
+                RemotePillButton(
+                    text = if (state.loop) "循环播放：开" else "循环播放：关",
+                    enabled = active,
+                    selected = state.loop,
+                ) {
+                    onCommand(RemoteCommand.TOGGLE_LOOP, null)
+                }
             }
         }
 
@@ -825,23 +859,41 @@ private fun RemoteRoundButton(
 private fun RemotePillButton(
     text: String,
     enabled: Boolean,
+    selected: Boolean = false,
     onClick: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(50),
-        color = Color(0xFFFFF7EF),
-        shadowElevation = 1.dp,
+        color = if (selected) SunOrange else Color(0xFFFFF7EF),
+        shadowElevation = if (selected) 4.dp else 1.dp,
         modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
     ) {
         Text(
             text = text,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (enabled) WarmBrown else WarmBrown.copy(alpha = 0.4f),
+            color = when {
+                !enabled -> WarmBrown.copy(alpha = 0.4f)
+                selected -> Color.White
+                else -> WarmBrown
+            },
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
         )
     }
 }
+
+/** 拖动 / 提交滑块期间保留本地位置与音量，避免被轮询到的旧状态拉回。 */
+private fun mergeRemoteState(
+    fresh: RemoteState,
+    old: RemoteState,
+    keepSeek: Boolean,
+    keepVolume: Boolean,
+): RemoteState = fresh.copy(
+    positionMs = if (keepSeek) old.positionMs else fresh.positionMs,
+    durationMs = if (keepSeek) old.durationMs else fresh.durationMs,
+    volumePercent = if (keepVolume) old.volumePercent else fresh.volumePercent,
+    muted = if (keepVolume) old.muted else fresh.muted,
+)
 
 @Composable
 private fun ManualAddressDialog(

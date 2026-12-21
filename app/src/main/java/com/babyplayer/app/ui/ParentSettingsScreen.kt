@@ -1,5 +1,14 @@
 package com.babyplayer.app.ui
 
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,7 +42,9 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,13 +58,18 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.babyplayer.app.data.AppSettings
 import com.babyplayer.app.data.ScaleMode
 import com.babyplayer.app.data.SortMode
 import com.babyplayer.app.data.ThumbnailLoader
+import com.babyplayer.app.distance.GuardUiState
 import com.babyplayer.app.update.UpdateInfo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -99,6 +115,10 @@ fun ParentSettingsScreen(
     remoteAddresses: List<String> = emptyList(),
     onSetRemoteEnabled: (Boolean) -> Unit = {},
     onRegenerateRemoteCode: () -> Unit = {},
+    onSetDistanceGuardEnabled: (Boolean) -> Unit = {},
+    onSetDistanceGuardThresholdCm: (Int) -> Unit = {},
+    onSetDistanceGuardHoldSeconds: (Int) -> Unit = {},
+    guardState: GuardUiState = GuardUiState(),
     appVersionName: String = "",
     updateChecking: Boolean = false,
     updateMessage: String? = null,
@@ -115,6 +135,28 @@ fun ParentSettingsScreen(
     var showFactoryReset by remember { mutableStateOf(false) }
     val isTv = rememberIsTv()
     val backFocus = remember { FocusRequester() }
+    val context = LocalContext.current
+    var cameraGranted by remember { mutableStateOf(hasCameraPermission(context)) }
+    var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var notificationGranted by remember { mutableStateOf(hasNotificationPermission(context)) }
+    val cameraLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> cameraGranted = granted }
+    val notificationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> notificationGranted = granted }
+    val guardLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(guardLifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                cameraGranted = hasCameraPermission(context)
+                overlayGranted = Settings.canDrawOverlays(context)
+                notificationGranted = hasNotificationPermission(context)
+            }
+        }
+        guardLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { guardLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     LaunchedEffect(Unit) {
         if (isTv) {
             delay(250)
@@ -758,6 +800,109 @@ fun ParentSettingsScreen(
                 }
             }
 
+            // 距离保护
+            item(key = "distance_guard") {
+                SectionCard("距离保护") {
+                    SwitchRow(
+                        title = "开启距离保护",
+                        subtitle = "播放动画时用前置摄像头检测距离，孩子凑近屏幕会自动黑屏；家长长按黑屏画面可停止保护",
+                        checked = settings.distanceGuardEnabled,
+                        onCheckedChange = onSetDistanceGuardEnabled,
+                    )
+                    if (settings.distanceGuardEnabled) {
+                        Spacer(Modifier.height(10.dp))
+                        PermissionRow(
+                            title = "相机权限",
+                            granted = cameraGranted,
+                            onGrant = { cameraLauncher.launch(Manifest.permission.CAMERA) },
+                        )
+                        PermissionRow(
+                            title = "悬浮窗权限",
+                            granted = overlayGranted,
+                            onGrant = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                            Uri.parse("package:${context.packageName}"),
+                                        ),
+                                    )
+                                }
+                            },
+                        )
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            PermissionRow(
+                                title = "通知权限",
+                                granted = notificationGranted,
+                                onGrant = {
+                                    notificationLauncher.launch(
+                                        Manifest.permission.POST_NOTIFICATIONS,
+                                    )
+                                },
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "触发距离：${settings.distanceGuardThresholdCm} 厘米",
+                            fontSize = 15.sp,
+                            color = Color(0xFF4E342E),
+                        )
+                        Slider(
+                            value = settings.distanceGuardThresholdCm.toFloat(),
+                            onValueChange = {
+                                onSetDistanceGuardThresholdCm(
+                                    (it / 5f).roundToInt() * 5,
+                                )
+                            },
+                            valueRange = 20f..300f,
+                            steps = 55,
+                            colors = SliderDefaults.colors(
+                                thumbColor = SunOrange,
+                                activeTrackColor = SunOrange,
+                            ),
+                        )
+                        Text(
+                            "孩子脸部距离小于该值时开始黑屏；需拉开约 10 厘米并保持 1 秒后恢复。",
+                            fontSize = 13.sp,
+                            color = SoftBrown,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "长按停止时间：${settings.distanceGuardHoldSeconds} 秒",
+                            fontSize = 15.sp,
+                            color = Color(0xFF4E342E),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        FlowRowOfChips(
+                            options = (2..10).map { it to "${it} 秒" },
+                            selectedMinutes = settings.distanceGuardHoldSeconds,
+                            onSelect = onSetDistanceGuardHoldSeconds,
+                        )
+                        Text(
+                            "黑屏期间需持续按住画面的时长，设置得越长，孩子越不容易误触关闭保护。",
+                            fontSize = 13.sp,
+                            color = SoftBrown,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        val guardStatus = when {
+                            guardState.error != null -> "保护已停止：${guardState.error}"
+                            guardState.blocked -> "孩子距离过近，屏幕已变黑"
+                            guardState.running && guardState.distanceCm != null ->
+                                "正在保护 · 当前约 ${guardState.distanceCm} 厘米"
+                            guardState.running -> "正在保护 · 正在寻找人脸…"
+                            !cameraGranted || !overlayGranted -> "请先授予相机和悬浮窗权限"
+                            else -> "进入播放页后开始保护"
+                        }
+                        Text(
+                            guardStatus,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (guardState.error != null) Color(0xFFD84315) else WarmBrown,
+                        )
+                    }
+                }
+            }
+
             // 家长密码
             item(key = "pin") {
                 SectionCard("家长密码") {
@@ -1077,3 +1222,38 @@ private fun formatDuration(seconds: Long): String {
     val s = seconds % 60
     return if (m > 0) "${m} 分 ${s} 秒" else "${s} 秒"
 }
+
+@Composable
+private fun PermissionRow(
+    title: String,
+    granted: Boolean,
+    onGrant: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, fontSize = 14.sp, color = Color(0xFF4E342E))
+        if (granted) {
+            Text("已授权", fontSize = 13.sp, color = Color(0xFF2E7D32))
+        } else {
+            TextButton(onClick = onGrant) {
+                Text("去授权", color = SunOrange, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+private fun hasCameraPermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+        PackageManager.PERMISSION_GRANTED
+
+private fun hasNotificationPermission(context: Context): Boolean =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        ContextCompat.checkSelfPermission(
+            context, Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+    } else {
+        true
+    }

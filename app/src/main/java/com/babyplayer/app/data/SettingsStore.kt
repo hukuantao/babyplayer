@@ -49,6 +49,9 @@ class SettingsStore(private val context: Context) {
     private val sortModeKey = stringPreferencesKey("sort_mode")
     private val remoteEnabledKey = booleanPreferencesKey("lan_remote_enabled")
     private val remoteCodeKey = stringPreferencesKey("lan_remote_code")
+    private val distanceGuardEnabledKey = booleanPreferencesKey("distance_guard_enabled")
+    private val distanceGuardThresholdKey = longPreferencesKey("distance_guard_threshold_cm")
+    private val distanceGuardHoldKey = longPreferencesKey("distance_guard_hold_seconds")
     private val skippedUpdateVersionKey = stringPreferencesKey("skipped_update_version")
     private val lastUpdateCheckKey = longPreferencesKey("last_update_check_ms")
 
@@ -197,6 +200,9 @@ class SettingsStore(private val context: Context) {
             },
             remoteEnabled = prefs[remoteEnabledKey] ?: false,
             remoteCode = prefs[remoteCodeKey].orEmpty(),
+            distanceGuardEnabled = prefs[distanceGuardEnabledKey] ?: false,
+            distanceGuardThresholdCm = (prefs[distanceGuardThresholdKey] ?: 40L).toInt().coerceIn(20, 300),
+            distanceGuardHoldSeconds = (prefs[distanceGuardHoldKey] ?: 4L).toInt().coerceIn(2, 10),
             skippedUpdateVersion = prefs[skippedUpdateVersionKey]?.takeIf { it.isNotBlank() },
             lastUpdateCheckMs = prefs[lastUpdateCheckKey] ?: 0L,
         )
@@ -502,6 +508,25 @@ class SettingsStore(private val context: Context) {
     suspend fun regenerateRemoteCode() {
         context.playerDataStore.edit { prefs ->
             prefs[remoteCodeKey] = generateRemoteCode()
+        }
+    }
+
+    /** 距离保护开关。 */
+    suspend fun setDistanceGuardEnabled(enabled: Boolean) {
+        context.playerDataStore.edit { prefs -> prefs[distanceGuardEnabledKey] = enabled }
+    }
+
+    /** 距离保护触发距离（20～300 厘米）。 */
+    suspend fun setDistanceGuardThresholdCm(cm: Int) {
+        context.playerDataStore.edit { prefs ->
+            prefs[distanceGuardThresholdKey] = cm.coerceIn(20, 300).toLong()
+        }
+    }
+
+    /** 黑屏时长按停止保护的秒数（2～10 秒）。 */
+    suspend fun setDistanceGuardHoldSeconds(seconds: Int) {
+        context.playerDataStore.edit { prefs ->
+            prefs[distanceGuardHoldKey] = seconds.coerceIn(2, 10).toLong()
         }
     }
 

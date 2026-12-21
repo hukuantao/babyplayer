@@ -387,6 +387,7 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
 .extras{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:16px}
 .pill{border:none;background:#FFF7EF;color:#5D4037;border-radius:999px;padding:11px 16px;font-size:13px;font-weight:600;box-shadow:0 2px 8px rgba(93,64,55,.10);cursor:pointer}
 .pill:active{transform:scale(.96)}
+.pill.on{background:#FF8A3D;color:#fff;box-shadow:0 4px 12px rgba(255,138,61,.38)}
 .volval{font-size:14px;font-weight:700;min-width:48px;text-align:right;font-variant-numeric:tabular-nums}
 .hint{font-size:12px;color:#8D6E63;margin-top:10px}
 .gate{position:fixed;inset:0;background:linear-gradient(160deg,#FFF3DC,#FFE3EC);display:none;align-items:center;justify-content:center;padding:24px;z-index:10}
@@ -431,6 +432,9 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
       <button class="pill" id="replay">重新播放</button>
       <button class="pill" id="fwd10">前进 10 秒</button>
     </div>
+    <div class="extras">
+      <button class="pill" id="loopBtn">循环播放：关</button>
+    </div>
   </div>
   <div class="card">
     <div class="row">
@@ -467,8 +471,9 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
   } catch (e) { code = ''; }
 
   var state = { active:false, playing:false, title:'', index:0, total:0, positionMs:0, durationMs:0,
-                volumePercent:50, volumeLimitPercent:100, muted:false, deviceName:'' };
+                volumePercent:50, volumeLimitPercent:100, muted:false, deviceName:'', loop:false };
   var draggingSeek = false, draggingVol = false, seekPreview = 0, volPreview = 50;
+  var holdSeekUntil = 0, holdVolUntil = 0, lastLiveSeek = 0, lastLiveVol = 0;
   var failCount = 0, pollTimer = null;
 
   function qs(id) { return document.getElementById(id); }
@@ -536,21 +541,23 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
       : '<path d="M8 5v14l11-7z"/>';
     var dur = state.durationMs || 0;
     qs('dur').textContent = fmt(dur);
-    if (!draggingSeek) {
+    qs('loopBtn').textContent = state.loop ? '循环播放：开' : '循环播放：关';
+    qs('loopBtn').className = state.loop ? 'pill on' : 'pill';
+    if (!draggingSeek && Date.now() >= holdSeekUntil) {
       var pos = state.positionMs || 0;
       qs('seek').value = dur > 0 ? Math.round(pos * 1000 / dur) : 0;
       qs('cur').textContent = fmt(pos);
     }
     var limit = state.volumeLimitPercent || 100;
     qs('volhint').textContent = '设备音量上限 ' + limit + '%（护耳设置），遥控不会超过上限。';
-    if (!draggingVol) {
+    if (!draggingVol && Date.now() >= holdVolUntil) {
       var vol = state.volumePercent || 0;
       qs('volume').value = vol;
       qs('volval').textContent = vol + '%';
     }
   }
 
-  function send(action, value) {
+  function send(action, value, quiet) {
     if (!code) { showGate(''); return; }
     var payload = { action: action };
     if (typeof value === 'number') payload.value = value;
@@ -562,7 +569,7 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
       if (data && data.ok === false && data.error) {
         qs('meta').textContent = data.error;
       }
-      setTimeout(loadState, 120);
+      if (!quiet) setTimeout(loadState, 120);
     }).catch(function(err){
       if (err && err.message === 'unauthorized') return;
       setStatus('off', '连接断开');
@@ -579,18 +586,27 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
   qs('replay').addEventListener('click', function(){ send('replay'); });
   qs('voldown').addEventListener('click', function(){ send('volume_down'); });
   qs('volup').addEventListener('click', function(){ send('volume_up'); });
+  qs('loopBtn').addEventListener('click', function(){ send('set_loop', state.loop ? 0 : 1); });
 
   var seekEl = qs('seek');
   seekEl.addEventListener('input', function(){
     draggingSeek = true;
     seekPreview = parseInt(seekEl.value, 10) || 0;
-    qs('cur').textContent = fmt(seekPreview * (state.durationMs || 0) / 1000);
+    var dur = state.durationMs || 0;
+    qs('cur').textContent = fmt(seekPreview * dur / 1000);
+    var now = Date.now();
+    if (dur > 0 && now - lastLiveSeek >= 120) {
+      lastLiveSeek = now;
+      holdSeekUntil = now + 700;
+      send('seek_to', Math.round(seekPreview * dur / 1000), true);
+    }
   });
   seekEl.addEventListener('change', function(){
     draggingSeek = false;
     seekPreview = parseInt(seekEl.value, 10) || 0;
-    var target = Math.round(seekPreview * (state.durationMs || 0) / 1000);
-    send('seek_to', target);
+    var dur = state.durationMs || 0;
+    holdSeekUntil = Date.now() + 900;
+    if (dur > 0) send('seek_to', Math.round(seekPreview * dur / 1000));
   });
 
   var volEl = qs('volume');
@@ -598,10 +614,17 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
     draggingVol = true;
     volPreview = parseInt(volEl.value, 10) || 0;
     qs('volval').textContent = volPreview + '%';
+    var now = Date.now();
+    if (now - lastLiveVol >= 100) {
+      lastLiveVol = now;
+      holdVolUntil = now + 600;
+      send('set_volume', volPreview, true);
+    }
   });
   volEl.addEventListener('change', function(){
     draggingVol = false;
     volPreview = parseInt(volEl.value, 10) || 0;
+    holdVolUntil = Date.now() + 800;
     send('set_volume', volPreview);
   });
 

@@ -113,5 +113,12 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.5.0")
     implementation("androidx.media3:media3-ui:1.5.0")
 
+    // 距离保护：CameraX 前置摄像头 + ML Kit 人脸检测
+    implementation("androidx.camera:camera-core:1.4.1")
+    implementation("androidx.camera:camera-camera2:1.4.1")
+    implementation("androidx.camera:camera-lifecycle:1.4.1")
+    implementation("androidx.lifecycle:lifecycle-service:2.8.7")
+    implementation("com.google.mlkit:face-detection:16.1.7")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
