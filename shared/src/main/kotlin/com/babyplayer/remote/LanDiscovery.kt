@@ -5,10 +5,15 @@ import java.net.DatagramSocket
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.InterfaceAddress
 import java.net.NetworkInterface
 import java.net.SocketTimeoutException
 import java.net.URL
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /** 局域网内自动发现到的一台宝宝播放器设备。 */
 data class DiscoveredDevice(
@@ -18,75 +23,161 @@ data class DiscoveredDevice(
     val port: Int,
 )
 
+/** 本机某块网卡的 IPv4 信息，用于广播探测和网段扫描。 */
+data class LocalNetwork(
+    val address: InetAddress,
+    val prefixLength: Int,
+    val broadcast: InetAddress?,
+) {
+    /** 例如 192.168.1.5/24。 */
+    val cidr: String get() = "${address.hostAddress}/$prefixLength"
+
+    /** 例如 192.168.1.0/24，扫描时用这个网段。 */
+    val subnet: String
+        get() {
+            val ip = LanDiscovery.ipToInt(address.hostAddress) ?: return cidr
+            val prefix = prefixLength.coerceIn(0, 32)
+            val mask = if (prefix == 0) 0 else (-1 shl (32 - prefix))
+            val net = ip and mask
+            return "${LanDiscovery.intToIp(net)}/${prefix.coerceAtMost(24)}"
+        }
+}
+
 /**
- * 局域网自动发现协议：UDP 广播探测（[PROBE]）+ 单播应答。
- * 服务端由 [LanRemoteServer] 启动应答，手机 App 端用 [discover] 搜索同一 Wi-Fi 下的设备。
- * 纯 JDK 实现，安卓与电脑端共用。
+ * 局域网自动发现：
+ * 1. 首选 UDP 广播探测（[PROBE] + 单播应答），快，1~2 秒；
+ * 2. 广播被路由器或系统拦截时，退回扫描本机所在 /24 网段，用免遥控码的
+ *    `GET /api/ping` 认领设备（和 Web 遥控走同一条 HTTP 通道，已验证可用）。
+ *
+ * 服务端应答由 [LanRemoteServer] 提供。纯 JDK 实现，安卓与电脑端共用。
  */
 object LanDiscovery {
     const val DISCOVERY_PORT = 8766
     const val PROBE = "BABYPLAYER_DISCOVER_V1"
     const val APP_TAG = "BabyPlayer"
+    const val DEFAULT_HTTP_PORT = 8765
+    private const val HTTP_PORT_ATTEMPTS = 6
 
     private val APP_RE = Regex("\"app\"\\s*:\\s*\"([^\"]*)\"")
     private val NAME_RE = Regex("\"name\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
     private val PORT_RE = Regex("\"port\"\\s*:\\s*(\\d+)")
     private val ID_RE = Regex("\"id\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
 
-    /** 服务端应答内容。 */
+    /** 服务端 UDP 应答内容。 */
     fun responseJson(name: String, port: Int, id: String): String =
         "{\"app\":\"$APP_TAG\",\"v\":1,\"name\":\"${jsonEscape(name)}\",\"port\":$port,\"id\":\"${jsonEscape(id)}\"}"
 
+    // ------------------------------------------------------------------ 网卡信息
+
+    /** 本机所有可用于发现设备的 IPv4 网卡（排除回环、虚拟网卡、蜂窝网）。 */
+    fun localNetworks(): List<LocalNetwork> {
+        val result = LinkedHashMap<String, LocalNetwork>()
+        runCatching {
+            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty().forEach { iface ->
+                val usable = runCatching {
+                    iface.isUp && !iface.isLoopback && !iface.isVirtual
+                }.getOrDefault(false)
+                if (!usable) return@forEach
+                iface.interfaceAddresses.forEach { ia ->
+                    val addr = ia.address as? Inet4Address ?: return@forEach
+                    if (addr.isLoopbackAddress) return@forEach
+                    val key = addr.hostAddress ?: return@forEach
+                    result[key] = LocalNetwork(
+                        address = addr,
+                        prefixLength = ia.networkPrefixLength.toInt().coerceIn(0, 32),
+                        broadcast = broadcastOf(ia),
+                    )
+                }
+            }
+        }
+        return result.values.toList()
+    }
+
+    // ------------------------------------------------------------------ UDP 广播
+
     /**
-     * 向局域网广播探测包，收集 [timeoutMs] 内的应答。
-     * [excludeId] 用于排除本机自己（手机端同时开着遥控服务时）。
+     * 广播探测，收集 [timeoutMs] 内的应答。
+     * 每块网卡单独绑一个 UDP socket（保证广播从 Wi-Fi 出去，而不是走蜂窝数据），
+     * 另外再加一个不绑网卡的兜底 socket。
      */
-    fun discover(timeoutMs: Long = 1600L, excludeId: String? = null): List<DiscoveredDevice> {
-        val socket = runCatching { DatagramSocket() }.getOrNull() ?: return emptyList()
+    fun discover(timeoutMs: Long = 2200L, excludeId: String? = null): List<DiscoveredDevice> {
+        val nets = localNetworks()
         val found = LinkedHashMap<String, DiscoveredDevice>()
+        val lock = Any()
+        val deadline = System.currentTimeMillis() + timeoutMs
+        val targets = buildList {
+            nets.mapNotNullTo(this) { it.broadcast }
+            runCatching { add(InetAddress.getByName("255.255.255.255")) }
+        }.distinctBy { it.hostAddress }
+
+        val sources: List<InetAddress?> = buildList {
+            nets.forEach { add(it.address) }
+            add(null)
+        }
+
+        val threads = sources.map { local ->
+            Thread({
+                probeFrom(local, targets, deadline, found, lock, excludeId)
+            }, "babyplayer-discover").apply {
+                isDaemon = true
+                start()
+            }
+        }
+        threads.forEach { runCatching { it.join(timeoutMs + 400) } }
+        return synchronized(lock) { found.values.toList() }
+    }
+
+    private fun probeFrom(
+        local: InetAddress?,
+        targets: List<InetAddress>,
+        deadline: Long,
+        found: MutableMap<String, DiscoveredDevice>,
+        lock: Any,
+        excludeId: String?,
+    ) {
+        val socket = runCatching {
+            DatagramSocket(null).apply {
+                runCatching { reuseAddress = true }
+                runCatching { broadcast = true }
+                bind(if (local != null) InetSocketAddress(local, 0) else InetSocketAddress(0))
+            }
+        }.getOrNull() ?: return
         try {
-            runCatching { socket.broadcast = true }
-            socket.soTimeout = 150
-            val targets = broadcastTargets()
+            socket.soTimeout = 120
             val probe = PROBE.toByteArray(Charsets.UTF_8)
-            val start = System.currentTimeMillis()
-            val deadline = start + timeoutMs
+            var nextSendAt = 0L
             var sends = 0
-            var nextSendAt = start
             while (System.currentTimeMillis() < deadline) {
                 val now = System.currentTimeMillis()
-                if (sends < 2 && now >= nextSendAt) {
-                    for (addr in targets) {
+                if (sends < 3 && now >= nextSendAt) {
+                    targets.forEach { target ->
                         runCatching {
-                            socket.send(DatagramPacket(probe, probe.size, addr, DISCOVERY_PORT))
+                            socket.send(DatagramPacket(probe, probe.size, target, DISCOVERY_PORT))
                         }
                     }
                     sends++
-                    nextSendAt = now + 450L
+                    nextSendAt = now + 380L
                 }
-                val buf = ByteArray(1024)
-                val packet = DatagramPacket(buf, buf.size)
+                val packet = DatagramPacket(ByteArray(1024), 1024)
                 try {
                     socket.receive(packet)
                 } catch (_: SocketTimeoutException) {
                     continue
                 } catch (_: Exception) {
-                    continue
+                    break
                 }
                 val host = packet.address?.hostAddress ?: continue
                 val text = String(packet.data, packet.offset, packet.length, Charsets.UTF_8)
                 val device = parseResponse(text, host) ?: continue
                 if (excludeId != null && device.id == excludeId) continue
-                val key = device.id.ifBlank { "${device.host}:${device.port}" }
-                found[key] = device
+                putDevice(found, lock, device)
             }
         } finally {
             runCatching { socket.close() }
         }
-        return found.values.toList()
     }
 
-    /** 解析服务端应答；不是 BabyPlayer 的包返回 null。 */
+    /** 解析 UDP 应答；不是 BabyPlayer 的包返回 null。 */
     fun parseResponse(text: String, host: String): DiscoveredDevice? {
         if (APP_RE.find(text)?.groupValues?.getOrNull(1) != APP_TAG) return null
         val port = PORT_RE.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: return null
@@ -97,20 +188,134 @@ object LanDiscovery {
         return DiscoveredDevice(id = id, name = name, host = host, port = port)
     }
 
-    private fun broadcastTargets(): List<InetAddress> {
-        val result = LinkedHashSet<InetAddress>()
-        runCatching { result.add(InetAddress.getByName("255.255.255.255")) }
-        runCatching {
-            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-                .filter { runCatching { it.isUp && !it.isLoopback && !it.isVirtual }.getOrDefault(false) }
-                .forEach { iface ->
-                    iface.interfaceAddresses.forEach { ia ->
-                        broadcastOf(ia)?.let { result.add(it) }
+    // ------------------------------------------------------------------ 网段扫描兜底
+
+    /**
+     * 扫描本机所在 /24 网段，用 `GET /api/ping`（免遥控码）识别 BabyPlayer 设备。
+     * 先试默认端口 8765，没找到再试 8766~8770（服务端端口被占用时会顺延）。
+     */
+    fun scanSubnets(timeoutMs: Long = 9000L, excludeId: String? = null): List<DiscoveredDevice> {
+        val nets = localNetworks().filter { it.address.isSiteLocalAddress }
+        if (nets.isEmpty()) return emptyList()
+        val candidates = LinkedHashSet<String>()
+        nets.forEach { net -> candidates.addAll(hostCandidates(net)) }
+        if (candidates.isEmpty()) return emptyList()
+
+        val found = LinkedHashMap<String, DiscoveredDevice>()
+        val lock = Any()
+        val deadline = System.currentTimeMillis() + timeoutMs
+
+        scanPorts(candidates, listOf(DEFAULT_HTTP_PORT), deadline, found, lock, excludeId)
+        if (System.currentTimeMillis() < deadline && synchronized(lock) { found.isEmpty() }) {
+            val others = (DEFAULT_HTTP_PORT + 1 until DEFAULT_HTTP_PORT + HTTP_PORT_ATTEMPTS).toList()
+            scanPorts(candidates, others, deadline, found, lock, excludeId)
+        }
+        return synchronized(lock) { found.values.toList() }
+    }
+
+    private fun scanPorts(
+        hosts: Collection<String>,
+        ports: List<Int>,
+        deadline: Long,
+        found: MutableMap<String, DiscoveredDevice>,
+        lock: Any,
+        excludeId: String?,
+    ) {
+        val tasks = hosts.size * ports.size
+        if (tasks <= 0) return
+        val pool = Executors.newFixedThreadPool(96) { r ->
+            Thread(r, "babyplayer-scan").apply { isDaemon = true }
+        }
+        val latch = CountDownLatch(tasks)
+        // 找到设备后再给一点时间收齐其它设备，然后提前收工，避免每次都要扫满整个网段
+        val firstHitAt = AtomicLong(0L)
+        hosts.forEach { host ->
+            ports.forEach { port ->
+                pool.execute {
+                    try {
+                        if (System.currentTimeMillis() >= deadline) return@execute
+                        val hitAt = firstHitAt.get()
+                        if (hitAt > 0L && System.currentTimeMillis() - hitAt > 400L) return@execute
+                        val device = probeHttp(host, port) ?: return@execute
+                        firstHitAt.compareAndSet(0L, System.currentTimeMillis())
+                        if (excludeId != null && device.id == excludeId) return@execute
+                        putDevice(found, lock, device)
+                    } catch (_: Exception) {
+                        // 单台设备探测失败不影响整体扫描
+                    } finally {
+                        latch.countDown()
                     }
                 }
+            }
         }
-        return result.toList()
+        runCatching { latch.await((deadline - System.currentTimeMillis()).coerceAtLeast(0L), TimeUnit.MILLISECONDS) }
+        pool.shutdownNow()
     }
+
+    /** 探测一个 http://host:port/api/ping，是 BabyPlayer 就返回设备信息。 */
+    fun probeHttp(host: String, port: Int): DiscoveredDevice? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL("http://$host:$port/api/ping").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 320
+                readTimeout = 800
+                useCaches = false
+                setRequestProperty("Connection", "close")
+            }
+            if (conn.responseCode != 200) return null
+            val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            if (APP_RE.find(text)?.groupValues?.getOrNull(1) != APP_TAG) return null
+            val name = NAME_RE.find(text)?.groupValues?.getOrNull(1)
+                ?.let(::jsonUnescape)?.takeIf { it.isNotBlank() } ?: "宝宝播放器"
+            val reportedPort = PORT_RE.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?.takeIf { it in 1..65535 } ?: port
+            val id = ID_RE.find(text)?.groupValues?.getOrNull(1)?.let(::jsonUnescape).orEmpty()
+            DiscoveredDevice(id = id, name = name, host = host, port = reportedPort)
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
+    }
+
+    /** 本机所在 /24 网段里除自己以外的全部候选地址。 */
+    private fun hostCandidates(net: LocalNetwork): List<String> {
+        val ip = ipToInt(net.address.hostAddress) ?: return emptyList()
+        val netBase = ip and 0xFFFFFF00.toInt()
+        val result = ArrayList<String>(254)
+        for (i in 1..254) {
+            result.add(intToIp(netBase or i))
+        }
+        return result
+    }
+
+    private fun putDevice(
+        found: MutableMap<String, DiscoveredDevice>,
+        lock: Any,
+        device: DiscoveredDevice,
+    ) {
+        synchronized(lock) {
+            val key = device.id.ifBlank { "${device.host}:${device.port}" }
+            found[key] = device
+        }
+    }
+
+    // ------------------------------------------------------------------ 工具
+
+    fun ipToInt(ip: String?): Int? {
+        val parts = ip?.split('.') ?: return null
+        if (parts.size != 4) return null
+        var value = 0
+        for (part in parts) {
+            val n = part.toIntOrNull()?.takeIf { it in 0..255 } ?: return null
+            value = (value shl 8) or n
+        }
+        return value
+    }
+
+    fun intToIp(value: Int): String =
+        "${(value ushr 24) and 0xFF}.${(value ushr 16) and 0xFF}.${(value ushr 8) and 0xFF}.${value and 0xFF}"
 
     private fun broadcastOf(ia: InterfaceAddress): Inet4Address? {
         val direct = ia.broadcast
@@ -118,11 +323,7 @@ object LanDiscovery {
         val addr = ia.address as? Inet4Address ?: return null
         val prefix = ia.networkPrefixLength.toInt().coerceIn(0, 32)
         val mask = if (prefix == 0) 0 else (-1 shl (32 - prefix))
-        val ip = addr.address
-        val intIp = ((ip[0].toInt() and 0xFF) shl 24) or
-            ((ip[1].toInt() and 0xFF) shl 16) or
-            ((ip[2].toInt() and 0xFF) shl 8) or
-            (ip[3].toInt() and 0xFF)
+        val intIp = ipToInt(addr.hostAddress) ?: return null
         val bcast = intIp or mask.inv()
         return runCatching {
             InetAddress.getByAddress(

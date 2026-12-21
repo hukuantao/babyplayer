@@ -102,21 +102,26 @@ class LanRemoteServer(
 
     /** 启动 UDP 广播应答：同一 Wi-Fi 下的 App 发来探测包时回复设备名和 HTTP 端口。 */
     private fun startDiscovery() {
-        val socket = try {
-            DatagramSocket(null).apply {
-                reuseAddress = true
-                broadcast = true
-                bind(InetSocketAddress(LanDiscovery.DISCOVERY_PORT))
-            }
-        } catch (_: Exception) {
-            // 发现端口被占用不影响 HTTP 遥控，只是不能被自动发现
-            return
-        }
+        val socket = bindDiscoverySocket() ?: return
         discoverySocket = socket
         discoveryThread = Thread({ discoveryLoop(socket) }, "babyplayer-remote-discovery").apply {
             isDaemon = true
             start()
         }
+    }
+
+    /** 绑定发现端口：先试端口复用，再试独占绑定；都失败只影响自动发现，不影响遥控。 */
+    private fun bindDiscoverySocket(): DatagramSocket? {
+        runCatching {
+            return DatagramSocket(null).apply {
+                reuseAddress = true
+                broadcast = true
+                bind(InetSocketAddress(LanDiscovery.DISCOVERY_PORT))
+            }
+        }
+        return runCatching {
+            DatagramSocket(LanDiscovery.DISCOVERY_PORT).apply { broadcast = true }
+        }.getOrNull()
     }
 
     private fun discoveryLoop(socket: DatagramSocket) {
@@ -193,7 +198,12 @@ class LanRemoteServer(
 
             request.method == "GET" && path == "/api/ping" -> {
                 val name = stateProvider().deviceName
-                respondJson(out, 200, "{\"ok\":true,\"app\":\"BabyPlayer\",\"name\":\"${jsonEscape(name)}\"}")
+                respondJson(
+                    out,
+                    200,
+                    "{\"ok\":true,\"app\":\"BabyPlayer\",\"name\":\"${jsonEscape(name)}\"," +
+                        "\"port\":$actualPort,\"id\":\"${jsonEscape(instanceId)}\"}",
+                )
             }
 
             path == "/api/state" && (request.method == "GET" || request.method == "POST") -> {

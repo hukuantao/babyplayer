@@ -97,6 +97,11 @@ fun RemoteScreen(
     var searching by remember { mutableStateOf(true) }
     var searchNonce by remember { mutableStateOf(0) }
     var connecting by remember { mutableStateOf(false) }
+    var searchHint by remember { mutableStateOf("正在用局域网广播搜索…") }
+    var localNets by remember { mutableStateOf<List<String>>(emptyList()) }
+    var manualOpen by remember { mutableStateOf(false) }
+    var manualInput by remember { mutableStateOf("") }
+    var manualError by remember { mutableStateOf<String?>(null) }
 
     var activeDevice by remember { mutableStateOf<DiscoveredDevice?>(null) }
     var activeClient by remember { mutableStateOf<LanRemoteClient?>(null) }
@@ -198,11 +203,30 @@ fun RemoteScreen(
         searchNonce++
     }
 
-    // 进入页面 / 点刷新时自动搜索局域网设备
+    // 进入页面 / 点刷新时自动搜索局域网设备：先 UDP 广播，没回应就扫描网段
     LaunchedEffect(searchNonce) {
         searching = true
-        val found = withContext(Dispatchers.IO) {
-            LanDiscovery.discover(timeoutMs = 1800L, excludeId = excludeId.ifBlank { null })
+        searchHint = "正在用局域网广播搜索…"
+        localNets = withContext(Dispatchers.IO) {
+            runCatching { LanDiscovery.localNetworks().map { it.cidr } }.getOrDefault(emptyList())
+        }
+        var found = withContext(Dispatchers.IO) {
+            runCatching {
+                LanDiscovery.discover(timeoutMs = 1800L, excludeId = excludeId.ifBlank { null })
+            }.getOrDefault(emptyList())
+        }
+        if (found.isEmpty()) {
+            // 广播常被路由器 / 系统拦掉，退回扫描本机所在网段（和 Web 遥控同一条 HTTP 通道）
+            searchHint = if (localNets.isEmpty()) {
+                "广播没有回应，正在扫描局域网…"
+            } else {
+                "广播没有回应，正在扫描网段 ${localNets.joinToString(" / ")}…"
+            }
+            found = withContext(Dispatchers.IO) {
+                runCatching {
+                    LanDiscovery.scanSubnets(timeoutMs = 9000L, excludeId = excludeId.ifBlank { null })
+                }.getOrDefault(emptyList())
+            }
         }
         devices = found.sortedWith(
             compareBy<DiscoveredDevice> { if (it.id.isNotBlank() && it.id == savedDeviceId) 0 else 1 }
@@ -297,8 +321,15 @@ fun RemoteScreen(
                     searching = searching,
                     connecting = connecting,
                     savedDeviceId = savedDeviceId,
+                    hint = searchHint,
+                    localNets = localNets,
                     onSelect = { selectDevice(it) },
                     onRetry = { searchNonce++ },
+                    onManual = {
+                        manualInput = ""
+                        manualError = null
+                        manualOpen = true
+                    },
                 )
             } else {
                 RemoteControlPanel(
@@ -341,7 +372,60 @@ fun RemoteScreen(
                 },
             )
         }
+
+        if (manualOpen) {
+            ManualAddressDialog(
+                value = manualInput,
+                error = manualError,
+                onValueChange = {
+                    manualInput = it
+                    manualError = null
+                },
+                onConfirm = {
+                    val parsed = parseManualAddress(manualInput)
+                    if (parsed == null) {
+                        manualError = "请输入形如 192.168.1.23 或 192.168.1.23:8765 的地址"
+                    } else {
+                        manualOpen = false
+                        openCodeDialog(
+                            DiscoveredDevice(
+                                id = "",
+                                name = "手动添加的设备",
+                                host = parsed.first,
+                                port = parsed.second,
+                            ),
+                        )
+                    }
+                },
+                onDismiss = { manualOpen = false },
+            )
+        }
     }
+}
+
+/** 手动输入的设备地址：`192.168.1.23` 或 `192.168.1.23:8765`。 */
+private fun parseManualAddress(raw: String): Pair<String, Int>? {
+    val text = raw.trim()
+        .removePrefix("http://")
+        .removePrefix("https://")
+        .trimEnd('/')
+    if (text.isBlank()) return null
+    val colon = text.indexOf(':')
+    val hostPart: String
+    val port: Int
+    if (colon >= 0) {
+        hostPart = text.substring(0, colon)
+        port = text.substring(colon + 1).trim().toIntOrNull() ?: return null
+    } else {
+        hostPart = text
+        port = LanDiscovery.DEFAULT_HTTP_PORT
+    }
+    val parts = hostPart.split('.')
+    val validV4 = parts.size == 4 &&
+        parts.all { part -> part.toIntOrNull()?.let { it in 0..255 } == true }
+    if (!validV4) return null
+    if (port !in 1..65535) return null
+    return hostPart to port
 }
 
 @Composable
@@ -350,8 +434,11 @@ private fun DevicePicker(
     searching: Boolean,
     connecting: Boolean,
     savedDeviceId: String,
+    hint: String,
+    localNets: List<String>,
     onSelect: (DiscoveredDevice) -> Unit,
     onRetry: () -> Unit,
+    onManual: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -365,9 +452,10 @@ private fun DevicePicker(
                 CircularProgressIndicator(color = SunOrange)
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    text = if (connecting) "正在连接…" else "正在搜索同一 Wi-Fi 下的设备…",
+                    text = if (connecting) "正在连接…" else hint,
                     color = SoftBrown,
                     fontSize = 15.sp,
+                    textAlign = TextAlign.Center,
                 )
             }
 
@@ -382,7 +470,20 @@ private fun DevicePicker(
                     lineHeight = 22.sp,
                     textAlign = TextAlign.Center,
                 )
+                if (localNets.isNotEmpty()) {
+                    Text(
+                        text = "本机网段：" + localNets.joinToString(" / "),
+                        color = SoftBrown.copy(alpha = 0.75f),
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
                 Spacer(Modifier.height(18.dp))
+                TextButton(onClick = onManual) {
+                    Text("手动输入设备地址", color = SunOrange, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.height(6.dp))
                 Button(
                     onClick = onRetry,
                     colors = ButtonDefaults.buttonColors(containerColor = SunOrange),
@@ -740,6 +841,57 @@ private fun RemotePillButton(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
         )
     }
+}
+
+@Composable
+private fun ManualAddressDialog(
+    value: String,
+    error: String?,
+    onValueChange: (String) -> Unit,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color.White,
+        title = {
+            Text("手动添加设备", color = WarmBrown, fontWeight = FontWeight.ExtraBold)
+        },
+        text = {
+            Column {
+                Text(
+                    text = "在播放设备的「家长设置 → 局域网手机遥控」里能看到它的局域网地址，例如 192.168.1.23 或 192.168.1.23:8765。",
+                    fontSize = 13.sp,
+                    color = SoftBrown,
+                    lineHeight = 20.sp,
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    isError = error != null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    placeholder = { Text("192.168.1.23") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (error != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(error, color = Color(0xFFD84315), fontSize = 12.sp)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text("下一步", color = SunOrange, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消", color = SoftBrown)
+            }
+        },
+    )
 }
 
 @Composable
