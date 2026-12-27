@@ -133,24 +133,42 @@ class GuardService : LifecycleService() {
     override fun onDestroy() {
         destroyed = true
         running = false
-        mainHandler.removeCallbacksAndMessages(null)
-        overlay.hide()
-        if (::distanceHud.isInitialized) distanceHud.hide()
+        try {
+            mainHandler.removeCallbacksAndMessages(null)
+        } catch (_: Exception) {
+        }
+        if (::overlay.isInitialized) {
+            runCatching { overlay.hide() }
+        }
+        if (::distanceHud.isInitialized) {
+            runCatching { distanceHud.hide() }
+        }
         try {
             settings.unregisterListener(preferenceListener)
         } catch (_: Exception) {
             // onCreate 可能在注册前失败，忽略。
         }
-        cameraProvider?.unbindAll()
+        runCatching { cameraProvider?.unbindAll() }
         cameraProvider = null
-        if (::faceDetector.isInitialized) faceDetector.close()
-        if (::cameraExecutor.isInitialized) cameraExecutor.shutdown()
+        if (::cameraExecutor.isInitialized) {
+            runCatching { cameraExecutor.shutdown() }
+        }
+        if (::faceDetector.isInitialized) {
+            // 可能仍有 ML Kit 任务在收尾；close 失败只记录，不能让服务销毁时崩溃。
+            runCatching { faceDetector.close() }
+        }
         GuardRuntime.finish(terminationError)
         super.onDestroy()
     }
 
     private fun startGuard() {
-        if (running) return
+        if (running) {
+            // 服务已经在运行时再次收到 ACTION_START，也必须重新调用 startForeground，
+            // 否则系统会在约 10 秒后以 ForegroundServiceDidNotStartInTime 终止应用。
+            ensureForeground(currentNotificationText())
+            return
+        }
+        if (!ensureForeground(getString(R.string.notification_starting))) return
         running = true
         GuardRuntime.begin()
 
@@ -165,7 +183,6 @@ class GuardService : LifecycleService() {
             return
         }
 
-        postInitialForegroundNotification()
         if (!showDistanceHud()) return
         startCamera()
     }
@@ -233,16 +250,21 @@ class GuardService : LifecycleService() {
             return
         }
 
-        val inputImage = InputImage.fromMediaImage(
-            mediaImage,
-            imageProxy.imageInfo.rotationDegrees
-        )
         try {
+            val inputImage = InputImage.fromMediaImage(
+                mediaImage,
+                imageProxy.imageInfo.rotationDegrees
+            )
             faceDetector.process(inputImage)
                 .addOnSuccessListener(ContextCompat.getMainExecutor(this)) { faces ->
-                    if (running && !destroyed) {
+                    if (!running || destroyed) return@addOnSuccessListener
+                    try {
                         detectionErrorCount = 0
                         handleFaces(faces, imageProxy)
+                    } catch (e: Exception) {
+                        // 主线程回调里未捕获的异常会直接闪退，这里统一转成可恢复的失败处理。
+                        Log.e(TAG, "处理人脸检测结果失败", e)
+                        fail(getString(R.string.toast_guard_error))
                     }
                 }
                 .addOnFailureListener(ContextCompat.getMainExecutor(this)) { e ->
@@ -399,8 +421,8 @@ class GuardService : LifecycleService() {
 
     private fun stopGuard() {
         running = false
-        overlay.hide()
-        if (::distanceHud.isInitialized) distanceHud.hide()
+        runCatching { overlay.hide() }
+        if (::distanceHud.isInitialized) runCatching { distanceHud.hide() }
         GuardRuntime.setBlocked(false)
         stopSelf()
     }
@@ -409,30 +431,49 @@ class GuardService : LifecycleService() {
         if (terminationError == null) terminationError = message
         Log.e(TAG, "保护停止：$message")
         running = false
-        overlay.hide()
-        if (::distanceHud.isInitialized) distanceHud.hide()
+        if (::overlay.isInitialized) runCatching { overlay.hide() }
+        if (::distanceHud.isInitialized) runCatching { distanceHud.hide() }
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
         stopSelf()
     }
 
-    private fun postInitialForegroundNotification() {
-        val notification = buildNotification(getString(R.string.notification_starting))
+    /**
+     * 满足 startForegroundService 的前台通知要求。
+     *
+     * 每次 ACTION_START 都必须调用；服务已经运行时重复调用也是安全的，
+     * 可以避免系统判定新一次 startForegroundService 没有进入前台而闪退。
+     */
+    private fun ensureForeground(text: String): Boolean {
+        val notification = buildNotification(text)
         // 摄像头前台服务类型从 Android 11 开始生效；更早版本无需传入。
         val foregroundServiceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
         } else {
             0
         }
-        ServiceCompat.startForeground(
-            this,
-            NOTIFICATION_ID,
-            notification,
-            foregroundServiceType
-        )
-        lastNotificationText = getString(R.string.notification_starting)
+        return try {
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                notification,
+                foregroundServiceType
+            )
+            lastNotificationText = text
+            lastNotificationAtMs = SystemClock.elapsedRealtime()
+            true
+        } catch (e: Exception) {
+            // 缺少权限或系统不允许启动相机前台服务时，优雅停止，不把异常抛给主线程。
+            Log.e(TAG, "启动相机前台服务失败", e)
+            terminationError = "无法启动相机前台服务"
+            running = false
+            GuardRuntime.finish(terminationError)
+            stopSelf()
+            false
+        }
     }
 
     private fun updateNotification(text: String, force: Boolean = false) {
+        if (destroyed) return
         val now = SystemClock.elapsedRealtime()
         if (!force && (text == lastNotificationText || now - lastNotificationAtMs < NOTIFICATION_INTERVAL_MS)) {
             return
@@ -444,8 +485,8 @@ class GuardService : LifecycleService() {
                 NOTIFICATION_ID,
                 buildNotification(text)
             )
-        } catch (e: SecurityException) {
-            // Android 13+ 用户拒绝通知权限时，前台服务仍可运行。
+        } catch (e: Exception) {
+            // Android 13+ 用户拒绝通知权限，或厂商 ROM 限制通知更新时，不影响保护本身。
             Log.w(TAG, "无法更新通知", e)
         }
     }

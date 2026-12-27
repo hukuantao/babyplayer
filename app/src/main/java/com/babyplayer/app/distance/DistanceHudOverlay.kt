@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PixelFormat
 import android.provider.Settings
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -81,7 +82,13 @@ class DistanceHudOverlay(context: Context) {
             alpha = 0.96f
         }
 
-        windowManager.addView(view, params)
+        try {
+            windowManager.addView(view, params)
+        } catch (e: Exception) {
+            distanceView = null
+            lastText = null
+            throw e
+        }
         rootView = view
         windowParams = params
         updateDistance(null)
@@ -108,11 +115,8 @@ class DistanceHudOverlay(context: Context) {
         windowParams = null
         distanceView = null
         lastText = null
-        try {
-            windowManager.removeViewImmediate(view)
-        } catch (_: IllegalArgumentException) {
-            // 窗口可能已被系统移除。
-        }
+        runCatching { windowManager.removeViewImmediate(view) }
+            .onFailure { Log.w(TAG, "移除距离小窗失败", it) }
     }
 
     /** 屏幕旋转后让窗口保持可见。 */
@@ -143,7 +147,7 @@ class DistanceHudOverlay(context: Context) {
                         .coerceIn(0, maxX)
                     params.y = (dragInitialY + (event.rawY - dragStartRawY).toInt())
                         .coerceIn(0, maxY)
-                    windowManager.updateViewLayout(view, params)
+                    safeUpdateLayout(view, params)
                 }
             }
 
@@ -169,7 +173,20 @@ class DistanceHudOverlay(context: Context) {
         if (clampedX != params.x || clampedY != params.y) {
             params.x = clampedX
             params.y = clampedY
+            safeUpdateLayout(view, params)
+        }
+    }
+
+    /**
+     * 悬浮窗可能被系统移除（权限被收回、窗口 token 失效等）。
+     * 这里任何异常都只清理小窗，不能让主线程崩溃。
+     */
+    private fun safeUpdateLayout(view: View, params: WindowManager.LayoutParams) {
+        try {
             windowManager.updateViewLayout(view, params)
+        } catch (e: Exception) {
+            Log.w(TAG, "更新距离小窗位置失败，隐藏小窗", e)
+            if (rootView === view) hide()
         }
     }
 
@@ -195,6 +212,7 @@ class DistanceHudOverlay(context: Context) {
     ).toInt()
 
     companion object {
+        private const val TAG = "DistanceHudOverlay"
         private const val MAX_PREVIEW_DISTANCE_CM = 500
     }
 }

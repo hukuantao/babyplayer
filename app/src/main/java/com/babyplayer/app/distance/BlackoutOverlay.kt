@@ -122,7 +122,13 @@ class BlackoutOverlay(
             }
         }
 
-        windowManager.addView(view, params)
+        try {
+            windowManager.addView(view, params)
+        } catch (e: Exception) {
+            distanceView = null
+            holdHintView = null
+            throw e
+        }
         rootView = view
         updateDistance(distanceCm)
     }
@@ -141,11 +147,7 @@ class BlackoutOverlay(
         rootView = null
         distanceView = null
         holdHintView = null
-        try {
-            windowManager.removeViewImmediate(view)
-        } catch (_: IllegalArgumentException) {
-            // 窗口可能已被系统移除。
-        }
+        runCatching { windowManager.removeViewImmediate(view) }
     }
 
     private fun handleOverlayTouch(event: MotionEvent): Boolean {

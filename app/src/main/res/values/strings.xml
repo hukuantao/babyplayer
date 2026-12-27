@@ -16,6 +16,7 @@
     <string name="toast_need_overlay">需要悬浮窗权限才能显示距离小窗和黑屏</string>
     <string name="toast_camera_start_failed">无法启动前置摄像头：%1$s</string>
     <string name="toast_overlay_failed">无法显示黑屏遮罩，请检查悬浮窗权限</string>
+    <string name="toast_guard_error">距离保护出现异常，已自动停止</string>
 
     <string name="overlay_too_close">距离太近</string>
     <string name="overlay_detail">请把屏幕拿远一些\n拉开距离后画面会自动恢复</string>
