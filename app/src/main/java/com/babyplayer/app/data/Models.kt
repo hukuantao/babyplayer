@@ -46,6 +46,25 @@ enum class ScaleMode { FIT, ZOOM }
 /** 播放列表排序方式。 */
 enum class SortMode { NAME, NEWEST, OLDEST }
 
+/** 循环播放方式：关闭 / 单集循环 / 整个列表循环。 */
+enum class LoopMode(val value: Int, val label: String) {
+    OFF(0, "关闭"),
+    ONE(1, "单集循环"),
+    ALL(2, "列表循环");
+
+    /** 关闭 → 单集循环 → 列表循环 → 关闭，供播放页与遥控器循环切换。 */
+    fun next(): LoopMode = when (this) {
+        OFF -> ONE
+        ONE -> ALL
+        ALL -> OFF
+    }
+
+    companion object {
+        fun from(value: Int): LoopMode = entries.firstOrNull { it.value == value } ?: OFF
+        fun from(loopPlaylist: Boolean): LoopMode = if (loopPlaylist) ALL else OFF
+    }
+}
+
 /** 按排序方式整理视频列表（同名时再按自然序，保证顺序稳定）。 */
 fun List<VideoItem>.sortedFor(mode: SortMode): List<VideoItem> = when (mode) {
     SortMode.NAME -> sortedWith(compareBy(NaturalOrder) { it.name })
@@ -73,8 +92,8 @@ data class AppSettings(
     // 家长密码的密保问题与答案（答案已规范化存储），用于忘记密码时找回
     val securityQuestion: String? = null,
     val securityAnswer: String? = null,
-    // 播放列表播完最后一个后是否从头循环
-    val loopPlaylist: Boolean = true,
+    // 循环播放模式：关闭 / 单集循环 / 列表循环
+    val loopMode: LoopMode = LoopMode.ALL,
     // 上滑是否等于「下一个」：true=上滑下一个/下滑上一个；false=下滑下一个/上滑上一个
     val swipeUpIsNext: Boolean = true,
     // 连续观看多少分钟后提醒休息眼睛（0 = 不提醒）
@@ -119,6 +138,9 @@ data class AppSettings(
     // 上次检查更新的时间（毫秒时间戳），用于限制自动检查频率
     val lastUpdateCheckMs: Long = 0L,
 ) {
+    /** 兼容旧的「播放列表循环」布尔值：列表循环时为 true。 */
+    val loopPlaylist: Boolean get() = loopMode == LoopMode.ALL
+
     val activeProfile: ChildProfile
         get() = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.first()
 }

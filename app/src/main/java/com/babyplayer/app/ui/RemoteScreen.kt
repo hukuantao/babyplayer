@@ -741,11 +741,15 @@ private fun RemoteControlPanel(
                 }
                 Spacer(Modifier.height(12.dp))
                 RemotePillButton(
-                    text = if (state.loop) "循环播放：开" else "循环播放：关",
+                    text = when (state.loopMode) {
+                        1 -> "循环播放：单集循环"
+                        2 -> "循环播放：列表循环"
+                        else -> "循环播放：关（点此切换）"
+                    },
                     enabled = active,
-                    selected = state.loop,
+                    selected = state.loopMode != 0,
                 ) {
-                    onCommand(RemoteCommand.TOGGLE_LOOP, null)
+                    onCommand(RemoteCommand.CYCLE_LOOP, null)
                 }
             }
         }

@@ -26,6 +26,8 @@ data class RemoteState(
     val deviceName: String = "宝宝播放器",
     /** 播放列表是否循环播放。 */
     val loop: Boolean = false,
+    /** 循环播放模式：0=关闭、1=单集循环、2=列表循环。 */
+    val loopMode: Int = 0,
 ) {
     fun toJson(): String = buildString {
         append('{')
@@ -42,6 +44,7 @@ data class RemoteState(
         append(",\"muted\":").append(muted)
         append(",\"deviceName\":\"").append(jsonEscape(deviceName)).append('"')
         append(",\"loop\":").append(loop)
+        append(",\"loopMode\":").append(loopMode)
         append('}')
     }
 }
@@ -66,15 +69,19 @@ data class RemoteCommand(val action: String, val value: Int? = null) {
         const val SEEK_TO = "seek_to"
         const val REPLAY = "replay"
         const val MUTE_TOGGLE = "mute_toggle"
-        /** value: 1 开启循环，0 关闭循环 */
+        /** value: 1 开启列表循环，0 关闭循环（旧协议，仍兼容） */
         const val SET_LOOP = "set_loop"
+        /** 循环切换：关 → 单集循环 → 列表循环 → 关 */
+        const val CYCLE_LOOP = "cycle_loop"
+        /** value: 0=关闭、1=单集循环、2=列表循环 */
+        const val SET_LOOP_MODE = "set_loop_mode"
         const val TOGGLE_LOOP = "toggle_loop"
 
         val ALL = setOf(
             PLAY, PAUSE, TOGGLE, NEXT, PREV,
             VOLUME_UP, VOLUME_DOWN, SET_VOLUME,
             SEEK_FORWARD, SEEK_BACK, SEEK_TO, REPLAY, MUTE_TOGGLE,
-            SET_LOOP, TOGGLE_LOOP,
+            SET_LOOP, CYCLE_LOOP, SET_LOOP_MODE, TOGGLE_LOOP,
         )
     }
 }

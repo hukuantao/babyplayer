@@ -66,6 +66,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.babyplayer.app.data.AppSettings
+import com.babyplayer.app.data.LoopMode
 import com.babyplayer.app.data.ScaleMode
 import com.babyplayer.app.data.SortMode
 import com.babyplayer.app.data.ThumbnailLoader
@@ -86,7 +87,7 @@ fun ParentSettingsScreen(
     totalWatchSeconds: Long,
     onSetEyeCare: (Boolean) -> Unit,
     onSetScaleMode: (ScaleMode) -> Unit,
-    onSetLoopPlaylist: (Boolean) -> Unit,
+    onSetLoopMode: (LoopMode) -> Unit,
     onSetSwipeUpNext: (Boolean) -> Unit,
     onSetVolumeLimit: (Int) -> Unit,
     onSetDailyLimit: (Int) -> Unit,
@@ -234,37 +235,33 @@ fun ParentSettingsScreen(
                 }
             }
 
-            // 播放列表循环
+            // 循环播放：关闭 / 单集循环 / 列表循环
             item(key = "loop") {
-                SectionCard("播放列表循环") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .tvFocusRing(RoundedCornerShape(12.dp))
-                            .clickable { onSetLoopPlaylist(!settings.loopPlaylist) }
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("播完最后一个后从头循环", fontSize = 15.sp, color = Color(0xFF4E342E))
-                            Text(
-                                "开启后，全部动画播完会自动回到第一个继续播；关闭则在最后一个播完后停下。",
-                                fontSize = 13.sp,
-                                color = SoftBrown,
+                SectionCard("循环播放") {
+                    val options = listOf(
+                        LoopMode.OFF to "关闭",
+                        LoopMode.ONE to "单集循环",
+                        LoopMode.ALL to "列表循环",
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        options.forEach { (mode, label) ->
+                            ChoiceChip(
+                                label = label,
+                                selected = settings.loopMode == mode,
+                                onClick = { onSetLoopMode(mode) },
                             )
                         }
-                        Spacer(Modifier.width(10.dp))
-                        Switch(
-                            checked = settings.loopPlaylist,
-                            onCheckedChange = null,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = SunOrange,
-                            ),
-                        )
                     }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        when (settings.loopMode) {
+                            LoopMode.OFF -> "当前：播完最后一集就停下。"
+                            LoopMode.ONE -> "当前：同一集反复播放，适合宝宝最爱的一集。"
+                            LoopMode.ALL -> "当前：全部动画播完会自动回到第一个继续播。"
+                        },
+                        fontSize = 13.sp,
+                        color = SoftBrown,
+                    )
                 }
             }
 

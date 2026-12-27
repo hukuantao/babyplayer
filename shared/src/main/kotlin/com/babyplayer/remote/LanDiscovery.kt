@@ -442,6 +442,8 @@ class LanRemoteClient(
                 volumeLimitPercent = int("volumeLimitPercent"),
                 muted = bool("muted"),
                 deviceName = str("deviceName"),
+                loop = bool("loop"),
+                loopMode = int("loopMode"),
             )
         }
     }

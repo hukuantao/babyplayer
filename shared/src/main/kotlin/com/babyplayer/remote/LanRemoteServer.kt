@@ -433,7 +433,7 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
       <button class="pill" id="fwd10">前进 10 秒</button>
     </div>
     <div class="extras">
-      <button class="pill" id="loopBtn">循环播放：关</button>
+      <button class="pill" id="loopBtn">循环播放：关（点此切换）</button>
     </div>
   </div>
   <div class="card">
@@ -471,7 +471,7 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
   } catch (e) { code = ''; }
 
   var state = { active:false, playing:false, title:'', index:0, total:0, positionMs:0, durationMs:0,
-                volumePercent:50, volumeLimitPercent:100, muted:false, deviceName:'', loop:false };
+                volumePercent:50, volumeLimitPercent:100, muted:false, deviceName:'', loop:false, loopMode:0 };
   var draggingSeek = false, draggingVol = false, seekPreview = 0, volPreview = 50;
   var holdSeekUntil = 0, holdVolUntil = 0, lastLiveSeek = 0, lastLiveVol = 0;
   var failCount = 0, pollTimer = null;
@@ -541,8 +541,10 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
       : '<path d="M8 5v14l11-7z"/>';
     var dur = state.durationMs || 0;
     qs('dur').textContent = fmt(dur);
-    qs('loopBtn').textContent = state.loop ? '循环播放：开' : '循环播放：关';
-    qs('loopBtn').className = state.loop ? 'pill on' : 'pill';
+    qs('loopBtn').textContent = state.loopMode === 1 ? '循环播放：单集循环'
+      : (state.loopMode === 2 || state.loop) ? '循环播放：列表循环'
+      : '循环播放：关（点此切换）';
+    qs('loopBtn').className = (state.loopMode > 0 || state.loop) ? 'pill on' : 'pill';
     if (!draggingSeek && Date.now() >= holdSeekUntil) {
       var pos = state.positionMs || 0;
       qs('seek').value = dur > 0 ? Math.round(pos * 1000 / dur) : 0;
@@ -586,7 +588,7 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
   qs('replay').addEventListener('click', function(){ send('replay'); });
   qs('voldown').addEventListener('click', function(){ send('volume_down'); });
   qs('volup').addEventListener('click', function(){ send('volume_up'); });
-  qs('loopBtn').addEventListener('click', function(){ send('set_loop', state.loop ? 0 : 1); });
+  qs('loopBtn').addEventListener('click', function(){ send('cycle_loop'); });
 
   var seekEl = qs('seek');
   seekEl.addEventListener('input', function(){

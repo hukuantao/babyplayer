@@ -49,6 +49,8 @@ import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
@@ -116,6 +118,7 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.babyplayer.app.R
 import com.babyplayer.app.data.AppSettings
+import com.babyplayer.app.data.LoopMode
 import com.babyplayer.app.data.ScaleMode
 import com.babyplayer.app.data.Thumbnail
 import com.babyplayer.app.data.ThumbnailLoader
@@ -125,6 +128,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 import java.time.LocalTime
+
+private fun repeatModeFor(mode: LoopMode): Int = when (mode) {
+    LoopMode.OFF -> Player.REPEAT_MODE_OFF
+    LoopMode.ONE -> Player.REPEAT_MODE_ONE
+    LoopMode.ALL -> Player.REPEAT_MODE_ALL
+}
 
 @Composable
 fun PlayerScreen(
@@ -139,7 +148,7 @@ fun PlayerScreen(
     onExit: () -> Unit,
     onPinReset: () -> Unit,
     onFactoryReset: () -> Unit,
-    onSetLoopPlaylist: (Boolean) -> Unit = {},
+    onSetLoopMode: (LoopMode) -> Unit = {},
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -168,8 +177,8 @@ fun PlayerScreen(
             )
             volume = settings.volumeLimitPercent / 100f
             playWhenReady = true
-            // 是否循环整个播放列表由家长设置决定
-            repeatMode = if (settings.loopPlaylist) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
+            // 循环模式由家长设置决定（关 / 单集循环 / 列表循环）
+            repeatMode = repeatModeFor(settings.loopMode)
             setPlaybackSpeed(settings.playbackSpeed)
         }
     }
@@ -382,11 +391,21 @@ fun PlayerScreen(
                 controlsVisible = true
             }
             RemoteCommand.SET_LOOP -> {
-                onSetLoopPlaylist((command.value ?: 0) != 0)
+                onSetLoopMode(if ((command.value ?: 0) != 0) LoopMode.ALL else LoopMode.OFF)
+                controlsVisible = true
+            }
+            RemoteCommand.CYCLE_LOOP -> {
+                onSetLoopMode(currentSettings.loopMode.next())
+                controlsVisible = true
+            }
+            RemoteCommand.SET_LOOP_MODE -> {
+                onSetLoopMode(LoopMode.from(command.value ?: 0))
                 controlsVisible = true
             }
             RemoteCommand.TOGGLE_LOOP -> {
-                onSetLoopPlaylist(!currentSettings.loopPlaylist)
+                onSetLoopMode(
+                    if (currentSettings.loopMode == LoopMode.OFF) LoopMode.ALL else LoopMode.OFF,
+                )
                 controlsVisible = true
             }
         }
@@ -422,7 +441,8 @@ fun PlayerScreen(
                     volumeLimitPercent = limitPercent,
                     muted = player.volume <= 0.001f,
                     deviceName = remoteDeviceName,
-                    loop = currentSettings.loopPlaylist,
+                    loop = currentSettings.loopMode != LoopMode.OFF,
+                    loopMode = currentSettings.loopMode.value,
                 ),
             )
             delay(400L)
@@ -533,9 +553,8 @@ fun PlayerScreen(
     }
 
     // 循环模式随设置生效
-    LaunchedEffect(settings.loopPlaylist) {
-        player.repeatMode =
-            if (settings.loopPlaylist) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
+    LaunchedEffect(settings.loopMode) {
+        player.repeatMode = repeatModeFor(settings.loopMode)
     }
 
     // 播放速度随设置生效
@@ -1074,6 +1093,41 @@ fun PlayerScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.Start,
                     ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .tvFocusRing(RoundedCornerShape(50))
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .clickable { onSetLoopMode(settings.loopMode.next()) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = if (settings.loopMode == LoopMode.ONE) {
+                                    Icons.Rounded.RepeatOne
+                                } else {
+                                    Icons.Rounded.Repeat
+                                },
+                                contentDescription = "循环播放",
+                                tint = if (settings.loopMode == LoopMode.OFF) {
+                                    Color.White.copy(alpha = 0.6f)
+                                } else {
+                                    SunOrange
+                                },
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = when (settings.loopMode) {
+                                    LoopMode.OFF -> "循环：关"
+                                    LoopMode.ONE -> "单集循环"
+                                    LoopMode.ALL -> "列表循环"
+                                },
+                                color = Color.White,
+                                fontSize = 12.sp,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))

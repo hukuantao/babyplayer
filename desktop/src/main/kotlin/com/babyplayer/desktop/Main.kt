@@ -382,11 +382,16 @@ class BabyPlayerDesktopApp : Application() {
     }
 
     private fun onMediaEnded() {
+        if (settings.loopMode == 1 && videos.isNotEmpty()) {
+            pendingResumeMs = 0L
+            playIndex(currentIndex)
+            return
+        }
         val hasNext = currentIndex + 1 < videos.size
         if (hasNext) {
             pendingResumeMs = 0L
             playIndex(currentIndex + 1)
-        } else if (settings.loopPlaylist && videos.isNotEmpty()) {
+        } else if (settings.loopMode == 2 && videos.isNotEmpty()) {
             pendingResumeMs = 0L
             playIndex(0)
         } else {
@@ -560,11 +565,19 @@ class BabyPlayerDesktopApp : Application() {
             RemoteCommand.REPLAY -> replay()
             RemoteCommand.MUTE_TOGGLE -> toggleMute()
             RemoteCommand.SET_LOOP -> {
-                settings.loopPlaylist = (command.value ?: 0) != 0
+                settings.loopMode = if ((command.value ?: 0) != 0) 2 else 0
+                publishRemoteState()
+            }
+            RemoteCommand.CYCLE_LOOP -> {
+                settings.loopMode = (settings.loopMode + 1) % 3
+                publishRemoteState()
+            }
+            RemoteCommand.SET_LOOP_MODE -> {
+                settings.loopMode = command.value ?: 0
                 publishRemoteState()
             }
             RemoteCommand.TOGGLE_LOOP -> {
-                settings.loopPlaylist = !settings.loopPlaylist
+                settings.loopMode = if (settings.loopMode == 0) 2 else 0
                 publishRemoteState()
             }
         }
@@ -589,7 +602,8 @@ class BabyPlayerDesktopApp : Application() {
                 volumeLimitPercent = 100,
                 muted = player?.isMute == true,
                 deviceName = "宝宝播放器 · 电脑版",
-                loop = settings.loopPlaylist,
+                loop = settings.loopMode != 0,
+                loopMode = settings.loopMode,
             ),
         )
     }

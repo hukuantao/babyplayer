@@ -10,6 +10,7 @@ import com.babyplayer.app.data.AppSettings
 import com.babyplayer.app.data.DailyUsage
 import com.babyplayer.app.data.ChildProfile
 import com.babyplayer.app.data.FolderScanner
+import com.babyplayer.app.data.LoopMode
 import com.babyplayer.app.data.PinAttempts
 import com.babyplayer.app.data.SavedFolder
 import com.babyplayer.app.data.ScaleMode
@@ -739,8 +740,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setParentPin(pin: String?, question: String? = null, answer: String? = null) =
         viewModelScope.launch { settings.setParentPin(pin, question, answer) }
 
+    fun setLoopMode(mode: LoopMode) =
+        viewModelScope.launch { settings.setLoopMode(mode) }
+
     fun setLoopPlaylist(enabled: Boolean) =
-        viewModelScope.launch { settings.setLoopPlaylist(enabled) }
+        setLoopMode(if (enabled) LoopMode.ALL else LoopMode.OFF)
 
     fun setSwipeUpIsNext(enabled: Boolean) =
         viewModelScope.launch { settings.setSwipeUpIsNext(enabled) }

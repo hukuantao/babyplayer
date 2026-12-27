@@ -54,6 +54,7 @@ import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -106,6 +107,9 @@ fun HomeScreen(
     onOpenUpdate: (String) -> Unit = {},
     onDownloadUpdate: () -> Unit = {},
     onSkipUpdate: (String) -> Unit = {},
+    updateMessage: String? = null,
+    updateDownloading: Boolean = false,
+    updateProgress: Int = 0,
 ) {
     val context = LocalContext.current
     val thumbnailLoader = remember(context) { ThumbnailLoader.get(context) }
@@ -228,6 +232,9 @@ fun HomeScreen(
                             }
                         },
                         onSkip = { onSkipUpdate(update.versionName) },
+                        message = updateMessage,
+                        downloading = updateDownloading,
+                        progress = updateProgress,
                     )
                 }
             }
@@ -1412,6 +1419,9 @@ private fun UpdateBanner(
     update: UpdateInfo,
     onOpen: () -> Unit,
     onSkip: () -> Unit,
+    message: String? = null,
+    downloading: Boolean = false,
+    progress: Int = 0,
 ) {
     Surface(
         modifier = Modifier
@@ -1420,28 +1430,49 @@ private fun UpdateBanner(
         shape = RoundedCornerShape(16.dp),
         color = Color(0xFFFFEFD8),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    "发现新版本 v${update.versionName}",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF4E342E),
-                )
-                Text(
-                    "点「去更新」自动下载并安装",
-                    fontSize = 12.sp,
-                    color = SoftBrown,
-                )
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "发现新版本 v${update.versionName}",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF4E342E),
+                    )
+                    Text(
+                        message ?: "点「去更新」自动下载并安装",
+                        fontSize = 12.sp,
+                        color = if (message != null) Color(0xFFB9420B) else SoftBrown,
+                    )
+                }
+                TextButton(
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp)),
+                    enabled = !downloading,
+                    onClick = onSkip,
+                ) {
+                    Text("忽略", color = SoftBrown, fontSize = 13.sp)
+                }
+                TextButton(
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp)),
+                    enabled = !downloading,
+                    onClick = onOpen,
+                ) {
+                    Text(
+                        if (downloading) "下载中 $progress%" else "去更新",
+                        color = Color(0xFFE8590C),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                    )
+                }
             }
-            TextButton(modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp)), onClick = onSkip) {
-                Text("忽略", color = SoftBrown, fontSize = 13.sp)
-            }
-            TextButton(modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp)), onClick = onOpen) {
-                Text("去更新", color = Color(0xFFE8590C), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            if (downloading) {
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { progress / 100f },
+                    modifier = Modifier.fillMaxWidth().height(4.dp),
+                    color = Color(0xFFE8590C),
+                    trackColor = Color(0xFFFFD9B3),
+                )
             }
         }
     }

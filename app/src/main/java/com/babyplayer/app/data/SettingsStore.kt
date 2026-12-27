@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -33,6 +34,7 @@ class SettingsStore(private val context: Context) {
     private val pinQuestionKey = stringPreferencesKey("parent_pin_question")
     private val pinAnswerKey = stringPreferencesKey("parent_pin_answer")
     private val loopPlaylistKey = booleanPreferencesKey("loop_playlist")
+    private val loopModeKey = intPreferencesKey("loop_mode")
     private val swipeUpNextKey = booleanPreferencesKey("swipe_up_is_next")
     private val continuousRestKey = longPreferencesKey("continuous_rest_minutes")
     private val eyeCareKey = booleanPreferencesKey("eye_care_mode")
@@ -184,7 +186,8 @@ class SettingsStore(private val context: Context) {
             parentPin = prefs[parentPinKey]?.takeIf { it.isNotBlank() },
             securityQuestion = prefs[pinQuestionKey]?.takeIf { it.isNotBlank() },
             securityAnswer = prefs[pinAnswerKey]?.takeIf { it.isNotBlank() },
-            loopPlaylist = prefs[loopPlaylistKey] ?: true,
+            loopMode = prefs[loopModeKey]?.let { LoopMode.from(it) }
+                ?: LoopMode.from(prefs[loopPlaylistKey] ?: true),
             swipeUpIsNext = prefs[swipeUpNextKey] ?: true,
             continuousRestMinutes = (prefs[continuousRestKey] ?: 20L).toInt().coerceAtLeast(0),
             eyeCareMode = prefs[eyeCareKey] ?: false,
@@ -412,11 +415,15 @@ class SettingsStore(private val context: Context) {
         }
     }
 
-    suspend fun setLoopPlaylist(enabled: Boolean) {
+    suspend fun setLoopMode(mode: LoopMode) {
         context.playerDataStore.edit { prefs ->
-            prefs[loopPlaylistKey] = enabled
+            prefs[loopModeKey] = mode.value
+            prefs[loopPlaylistKey] = mode == LoopMode.ALL
         }
     }
+
+    suspend fun setLoopPlaylist(enabled: Boolean) =
+        setLoopMode(if (enabled) LoopMode.ALL else LoopMode.OFF)
 
     suspend fun setSwipeUpIsNext(enabled: Boolean) {
         context.playerDataStore.edit { prefs ->

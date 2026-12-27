@@ -91,6 +91,16 @@ private fun BabyPlayerApp() {
         if (!opened) Toast.makeText(context, "无法打开浏览器，请手动访问 GitHub 下载", Toast.LENGTH_LONG).show()
     }
 
+    // 首页「去更新」的下载进度、权限提示与失败原因也要弹出提示，避免点了没反应
+    var lastUpdateToast by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(state.updateMessage) {
+        val msg = state.updateMessage
+        if (screen == "home" && !msg.isNullOrBlank() && msg != lastUpdateToast) {
+            lastUpdateToast = msg
+            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+
     // 每次启动 / 回到前台都重新扫描文件夹，自动发现新增的动画
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -129,7 +139,7 @@ private fun BabyPlayerApp() {
                     viewModel.factoryReset()
                     screen = "home"
                 },
-                onSetLoopPlaylist = { viewModel.setLoopPlaylist(it) },
+                onSetLoopMode = { viewModel.setLoopMode(it) },
             )
         }
 
@@ -141,7 +151,7 @@ private fun BabyPlayerApp() {
                 totalWatchSeconds = state.totalWatchSeconds,
                 onSetEyeCare = { viewModel.setEyeCareMode(it) },
                 onSetScaleMode = { viewModel.setScaleMode(it) },
-                onSetLoopPlaylist = { viewModel.setLoopPlaylist(it) },
+                onSetLoopMode = { viewModel.setLoopMode(it) },
                 onSetSwipeUpNext = { viewModel.setSwipeUpIsNext(it) },
                 onSetVolumeLimit = { viewModel.setVolumeLimitPercent(it) },
                 onSetDailyLimit = { viewModel.setDailyLimitMinutes(it) },
@@ -226,6 +236,9 @@ private fun BabyPlayerApp() {
                 onOpenUpdate = openUpdateUrl,
                 onDownloadUpdate = { viewModel.downloadUpdate() },
                 onSkipUpdate = { viewModel.skipUpdateVersion(it) },
+                updateMessage = state.updateMessage,
+                updateDownloading = state.updateDownloading,
+                updateProgress = state.updateProgress,
             )
         }
     }
