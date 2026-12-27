@@ -1,6 +1,7 @@
 package com.babyplayer.app.ui
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
@@ -9,6 +10,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -47,6 +49,8 @@ import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -92,6 +96,8 @@ fun HomeScreen(
     onFolderPicked: (Uri) -> Unit,
     onRemoveFolder: (Uri) -> Unit,
     onRemoveAllFolders: () -> Unit,
+    onToggleFolder: (Uri) -> Unit = {},
+    onSelectAllFolders: () -> Unit = {},
     onStartWatching: () -> Unit,
     onRescan: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -123,6 +129,13 @@ fun HomeScreen(
     var pendingRemove by remember { mutableStateOf<Uri?>(null) }
     var pendingClearAll by remember { mutableStateOf(false) }
     val pin = state.settings.parentPin
+    // 勾选参与播放的目录；未保存过筛选或筛选结果为空时按全部目录处理
+    val selectedFolderUris = remember(state.folders, state.selectedFolderUris) {
+        val all = state.folders.map { it.uri.toString() }.toSet()
+        val picked = state.selectedFolderUris.intersect(all)
+        if (picked.isEmpty()) all else picked
+    }
+    val selectedFolderCount = selectedFolderUris.size
     fun requestRemove(uri: Uri) {
         pendingRemove = uri
     }
@@ -282,11 +295,56 @@ fun HomeScreen(
                 }
 
                 else -> {
+                    item(key = "folders_header") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "播放目录",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = WarmBrown,
+                                )
+                                Text(
+                                    text = "已选 $selectedFolderCount / ${state.folders.size} 个，点目录可勾选或取消",
+                                    fontSize = 12.sp,
+                                    color = SoftBrown,
+                                )
+                            }
+                            if (selectedFolderCount < state.folders.size) {
+                                TextButton(
+                                    onClick = onSelectAllFolders,
+                                    modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp)),
+                                ) {
+                                    Text("全选", color = SoftBrown, fontSize = 13.sp)
+                                }
+                            }
+                        }
+                    }
                     items(state.folders, key = { it.uri.toString() }) { folder ->
+                        val uriKey = folder.uri.toString()
+                        val selected = uriKey in selectedFolderUris
                         Column {
                             FolderRow(
                                 name = folder.name,
-                                count = state.folderCounts[folder.uri.toString()] ?: 0,
+                                count = state.folderCounts[uriKey] ?: 0,
+                                selected = selected,
+                                onToggle = {
+                                    if (selected && selectedFolderCount <= 1) {
+                                        Toast.makeText(
+                                            context,
+                                            "至少保留一个播放目录",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    } else {
+                                        onToggleFolder(folder.uri)
+                                    }
+                                },
                                 onRemove = { requestRemove(folder.uri) },
                             )
                             Spacer(Modifier.height(8.dp))
@@ -489,8 +547,13 @@ fun HomeScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                val scopeText = if (selectedFolderCount in 1 until state.folders.size) {
+                                    "已选 $selectedFolderCount 个目录 · "
+                                } else {
+                                    ""
+                                }
                                 Text(
-                                    "播放列表（共 ${state.videos.size} 个动画）",
+                                    "播放列表（${scopeText}共 ${state.videos.size} 个动画）",
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = WarmBrown,
@@ -527,7 +590,11 @@ fun HomeScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Spacer(Modifier.height(14.dp))
                                 Text(
-                                    text = "没有找到视频\n试试重新扫描或添加其它文件夹",
+                                    text = if (state.folders.isNotEmpty() && selectedFolderCount < state.folders.size) {
+                                        "选中的目录里没有视频\n试试勾选其它目录或重新扫描"
+                                    } else {
+                                        "没有找到视频\n试试重新扫描或添加其它文件夹"
+                                    },
                                     textAlign = TextAlign.Center,
                                     color = Color(0xFF6D4C41),
                                     fontSize = 15.sp,
@@ -1113,17 +1180,36 @@ private fun VideoCover(
 }
 
 @Composable
-private fun FolderRow(name: String, count: Int, onRemove: () -> Unit) {
+private fun FolderRow(
+    name: String,
+    count: Int,
+    selected: Boolean,
+    onToggle: () -> Unit,
+    onRemove: () -> Unit,
+) {
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = Color.White.copy(alpha = 0.9f),
-        shadowElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth(),
+        color = if (selected) Color.White.copy(alpha = 0.95f) else Color.White.copy(alpha = 0.55f),
+        shadowElevation = if (selected) 2.dp else 0.dp,
+        border = if (selected) BorderStroke(2.dp, SunOrange.copy(alpha = 0.55f)) else null,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .tvFocusRing(RoundedCornerShape(20.dp))
+            .clickable(onClick = onToggle),
     ) {
         Row(
-            modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+            modifier = Modifier.padding(start = 8.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Checkbox(
+                checked = selected,
+                onCheckedChange = null,
+                colors = CheckboxDefaults.colors(
+                    checkedColor = SunOrange,
+                    uncheckedColor = SoftBrown,
+                ),
+            )
             Box(
                 modifier = Modifier
                     .size(44.dp)
@@ -1143,9 +1229,13 @@ private fun FolderRow(name: String, count: Int, onRemove: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (count > 0) "$count 个动画" else "还没有扫描到动画",
+                    text = when {
+                        count <= 0 -> "还没有扫描到动画"
+                        selected -> "$count 个动画 · 参与播放"
+                        else -> "$count 个动画 · 不播放"
+                    },
                     fontSize = 13.sp,
-                    color = SoftBrown,
+                    color = if (selected) SoftBrown else SoftBrown.copy(alpha = 0.75f),
                 )
             }
             // 移除按钮：文字 + 图标，比光秃秃一个 X 更明显，家长不会以为点不动

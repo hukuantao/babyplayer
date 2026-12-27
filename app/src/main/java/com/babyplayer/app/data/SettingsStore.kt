@@ -19,6 +19,8 @@ class SettingsStore(private val context: Context) {
 
     // 多文件夹：用一段 JSON 存 [{uri,name}] 列表，保持添加顺序
     private val foldersKey = stringPreferencesKey("folders_json")
+    // 参与播放的目录（uri 列表 JSON）；未写入过表示默认全部目录都参与播放
+    private val selectedFoldersKey = stringPreferencesKey("selected_folder_uris_json")
     // 旧版单文件夹键（保留用于兼容迁移）
     private val legacyFolderUriKey = stringPreferencesKey("folder_uri")
     private val legacyFolderNameKey = stringPreferencesKey("folder_name")
@@ -159,6 +161,11 @@ class SettingsStore(private val context: Context) {
 
     val folders: Flow<List<SavedFolder>> = context.playerDataStore.data.map { readFolders(it) }
 
+    /** 家长勾选参与播放的目录 uri；null 表示还没有筛选过（默认全部）。 */
+    val selectedFolders: Flow<Set<String>?> = context.playerDataStore.data.map { prefs ->
+        prefs[selectedFoldersKey]?.let { parseStringList(it).toSet() }
+    }
+
     /** 某个宝宝档案的播放进度（每个宝宝各自续播）。 */
     fun progress(profileId: String): Flow<Progress> = context.playerDataStore.data.map { prefs ->
         Progress(
@@ -272,6 +279,12 @@ class SettingsStore(private val context: Context) {
                 current.add(SavedFolder(uri, name))
             }
             prefs[foldersKey] = serializeFolders(current)
+            // 已经手动筛选过播放目录时，新添加的目录默认也勾选上
+            prefs[selectedFoldersKey]?.let { raw ->
+                val selected = parseStringList(raw).toMutableSet()
+                selected.add(uri.toString())
+                prefs[selectedFoldersKey] = JSONArray(selected.toList()).toString()
+            }
             prefs.remove(legacyFolderUriKey)
             prefs.remove(legacyFolderNameKey)
         }
@@ -281,14 +294,33 @@ class SettingsStore(private val context: Context) {
         context.playerDataStore.edit { prefs ->
             val current = readFolders(prefs).filter { it.uri != uri }
             prefs[foldersKey] = serializeFolders(current)
+            prefs[selectedFoldersKey]?.let { raw ->
+                val selected = parseStringList(raw)
+                    .filter { it != uri.toString() }
+                    .toSet()
+                if (selected.isEmpty()) {
+                    // 选中的都被移除了，回退到「全部目录」默认状态
+                    prefs.remove(selectedFoldersKey)
+                } else {
+                    prefs[selectedFoldersKey] = JSONArray(selected.toList()).toString()
+                }
+            }
         }
     }
 
     suspend fun clearFolders() {
         context.playerDataStore.edit { prefs ->
             prefs.remove(foldersKey)
+            prefs.remove(selectedFoldersKey)
             prefs.remove(legacyFolderUriKey)
             prefs.remove(legacyFolderNameKey)
+        }
+    }
+
+    /** 保存参与播放的目录集合。 */
+    suspend fun setSelectedFolders(uris: Set<String>) {
+        context.playerDataStore.edit { prefs ->
+            prefs[selectedFoldersKey] = JSONArray(uris.toList()).toString()
         }
     }
 

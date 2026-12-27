@@ -47,6 +47,8 @@ data class HomeUiState(
     val folders: List<SavedFolder> = emptyList(),
     // uri.toString() -> 该文件夹扫描到的动画数量
     val folderCounts: Map<String, Int> = emptyMap(),
+    // 家长勾选参与播放的目录 uri；空集合且 folders 非空时按「全部」处理
+    val selectedFolderUris: Set<String> = emptySet(),
     val videos: List<VideoItem> = emptyList(),
     val scanning: Boolean = false,
     val error: String? = null,
@@ -111,6 +113,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var scanJob: Job? = null
     private var lastScanStartMs = 0L
     private var remoteServer: LanRemoteServer? = null
+    // uri.toString() -> 该目录扫描到的全部视频（不受勾选影响，切换勾选时就地过滤）
+    private var folderVideos: Map<String, List<VideoItem>> = emptyMap()
 
     private val appVersion: String = runCatching {
         application.packageManager.getPackageInfo(application.packageName, 0).versionName
@@ -311,6 +315,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** 把保存的勾选集合和当前目录列表对齐；从未筛选或全部失效时默认全部参与播放。 */
+    private fun resolveSelection(folders: List<SavedFolder>, saved: Set<String>?): Set<String> {
+        val all = folders.map { it.uri.toString() }.toSet()
+        if (saved == null) return all
+        val picked = saved.intersect(all)
+        return if (picked.isEmpty()) all else picked
+    }
+
+    /** 按新的勾选集合就地过滤播放列表，保持当前视频的续播定位。 */
+    private fun rebuildVideos(selection: Set<String>) {
+        val current = _state.value
+        val currentUri = current.videos.getOrNull(current.startIndex)?.uri?.toString()
+        val filtered = folderVideos.filterKeys { it in selection }.values.flatten()
+            .sortedFor(current.settings.sortMode)
+        val index = filtered.indexOfFirst { it.uri.toString() == currentUri }
+        _state.value = current.copy(
+            selectedFolderUris = selection,
+            videos = filtered,
+            startIndex = if (index >= 0) index else 0,
+            startPositionMs = if (index >= 0) current.startPositionMs else 0L,
+            lastDurationMs = if (index >= 0) current.lastDurationMs else 0L,
+            canResume = index >= 0,
+            error = null,
+        )
+    }
+
     private suspend fun restore() {
         val app = getApplication<Application>()
         val folders = settings.folders.first()
@@ -338,14 +368,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         // 先用上次的扫描缓存把首页铺出来，真正的扫描放后台，启动不用干等
-        val cached = ArrayList<VideoItem>()
+        val cachedByFolder = LinkedHashMap<String, List<VideoItem>>()
         val counts = LinkedHashMap<String, Int>()
         valid.forEach { folder ->
             val vids = FolderScanner.loadCache(app, folder.uri).orEmpty()
                 .map { v -> v.copy(folderName = folder.name) }
             counts[folder.uri.toString()] = vids.size
-            cached.addAll(vids)
+            cachedByFolder[folder.uri.toString()] = vids
         }
+        folderVideos = cachedByFolder
+        val savedSelection = settings.selectedFolders.first()
+        val selection = resolveSelection(valid, savedSelection)
+        // 保存的勾选里有已经移除的目录时顺手归一化，避免以后新增目录时算错默认勾选
+        if (savedSelection != null && savedSelection != selection) {
+            settings.setSelectedFolders(selection)
+        }
+        val cached = cachedByFolder.filterKeys { it in selection }.values.flatten()
         val pid = settings.settings.first().activeProfileId
         val saved = settings.progress(pid).first()
         val mode = settings.settings.first().sortMode
@@ -356,6 +394,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 loading = false,
                 folders = valid,
                 folderCounts = counts,
+                selectedFolderUris = selection,
                 videos = ordered,
                 scanning = true,
                 error = null,
@@ -400,10 +439,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             settings.addFolder(uri, name)
             val folders = settings.folders.first()
+            val savedSelection = settings.selectedFolders.first()
+            val selection = resolveSelection(folders, savedSelection)
+            if (savedSelection != null && savedSelection != selection) {
+                settings.setSelectedFolders(selection)
+            }
             _state.update {
                 it.copy(
                     loading = false,
                     folders = folders,
+                    selectedFolderUris = selection,
                     error = null,
                 )
             }
@@ -419,10 +464,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val folders = settings.folders.first()
             if (folders.isEmpty()) {
                 scanJob?.cancel()
+                folderVideos = emptyMap()
                 _state.update {
                     it.copy(
                         folders = emptyList(),
                         folderCounts = emptyMap(),
+                        selectedFolderUris = emptySet(),
                         videos = emptyList(),
                         scanning = false,
                         canResume = false,
@@ -430,7 +477,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             } else {
-                _state.update { it.copy(folders = folders) }
+                val savedSelection = settings.selectedFolders.first()
+                val selection = resolveSelection(folders, savedSelection)
+                if (savedSelection != null && savedSelection != selection) {
+                    settings.setSelectedFolders(selection)
+                }
+                _state.update {
+                    it.copy(
+                        folders = folders,
+                        selectedFolderUris = selection,
+                    )
+                }
                 startScan(folders)
             }
         }
@@ -444,10 +501,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             settings.clearFolders()
             oldFolders.forEach { FolderScanner.clearCache(app, it.uri) }
             scanJob?.cancel()
+            folderVideos = emptyMap()
             _state.update {
                 it.copy(
                     folders = emptyList(),
                     folderCounts = emptyMap(),
+                    selectedFolderUris = emptySet(),
                     videos = emptyList(),
                     scanning = false,
                     canResume = false,
@@ -461,8 +520,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         startScan(_state.value.folders, force = true)
     }
 
+    /** 勾选 / 取消某个目录参与播放；至少保留一个目录。 */
+    fun toggleFolderSelection(uri: Uri) {
+        val key = uri.toString()
+        val current = _state.value
+        val all = current.folders.map { it.uri.toString() }.toSet()
+        if (key !in all) return
+        val selected = if (current.selectedFolderUris.isEmpty()) {
+            all
+        } else {
+            current.selectedFolderUris.intersect(all)
+        }
+        val next = if (key in selected) {
+            if (selected.size <= 1) return
+            selected - key
+        } else {
+            selected + key
+        }
+        rebuildVideos(next)
+        viewModelScope.launch { settings.setSelectedFolders(next) }
+    }
+
+    /** 一键勾选全部目录。 */
+    fun selectAllFolders() {
+        val all = _state.value.folders.map { it.uri.toString() }.toSet()
+        if (all.isEmpty()) return
+        rebuildVideos(all)
+        viewModelScope.launch { settings.setSelectedFolders(all) }
+    }
+
     private suspend fun scanAll(folders: List<SavedFolder>) {
         val app = getApplication<Application>()
+        val byFolder = LinkedHashMap<String, List<VideoItem>>()
         val all = ArrayList<VideoItem>()
         val counts = LinkedHashMap<String, Int>()
         for (folder in folders) {
@@ -471,9 +560,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .map { it.copy(folderName = folder.name) }
             FolderScanner.saveCache(app, folder.uri, vids)
             counts[folder.uri.toString()] = vids.size
+            byFolder[folder.uri.toString()] = vids
             all.addAll(vids)
         }
         currentCoroutineContext().ensureActive()
+        folderVideos = byFolder
         if (all.isEmpty()) {
             _state.update {
                 it.copy(
@@ -490,16 +581,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val pid = settings.settings.first().activeProfileId
         val saved = settings.progress(pid).first()
         val mode = settings.settings.first().sortMode
-        // 扫描结果先按家长选的排序方式整理，再定位断点
-        val ordered = all.sortedFor(mode)
-        all.clear()
-        all.addAll(ordered)
-        val savedIndex = all.indexOfFirst { it.uri.toString() == saved.videoUri }
+        val currentSelection = _state.value.selectedFolderUris
+        val selection = resolveSelection(
+            folders,
+            currentSelection.ifEmpty { settings.selectedFolders.first() },
+        )
+        val persistedSelection = settings.selectedFolders.first()
+        if (persistedSelection != null && persistedSelection != selection) {
+            settings.setSelectedFolders(selection)
+        }
+        // 扫描结果先按勾选目录和家长选的排序方式整理，再定位断点
+        val filtered = byFolder.filterKeys { it in selection }.values.flatten().sortedFor(mode)
+        val savedIndex = filtered.indexOfFirst { it.uri.toString() == saved.videoUri }
         _state.update { current ->
-            val same = current.videos.size == all.size &&
+            val same = current.videos.size == filtered.size &&
                 current.videos.indices.all { i ->
                     val a = current.videos[i]
-                    val b = all[i]
+                    val b = filtered[i]
                     a.uri == b.uri && a.name == b.name && a.size == b.size &&
                         a.lastModified == b.lastModified &&
                         a.subtitleUri == b.subtitleUri &&
@@ -509,8 +607,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 scanning = false,
                 folders = folders,
                 folderCounts = counts,
+                selectedFolderUris = selection,
                 // 内容没变化时保留原列表对象，避免封面全部重新加载
-                videos = if (same) current.videos else all,
+                videos = if (same) current.videos else filtered,
                 error = null,
                 startIndex = if (savedIndex >= 0) savedIndex else 0,
                 startPositionMs = if (savedIndex >= 0) saved.positionMs else 0L,
@@ -736,6 +835,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val oldFolders = _state.value.folders
             scanJob?.cancel()
             settings.factoryReset()
+            folderVideos = emptyMap()
             com.babyplayer.app.distance.DistanceGuardPrefs(app).clear()
             // 密码错误计数也一起清掉，重置后家长能正常输入新密码
             PinAttempts.reset(app)

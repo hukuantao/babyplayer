@@ -103,10 +103,13 @@ private fun BabyPlayerApp() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val playlistTitle = if (state.folders.size <= 1) {
-        state.folders.firstOrNull()?.name.orEmpty()
-    } else {
-        "播放列表 · ${state.folders.size} 个文件夹"
+    val selectedFolders = state.folders.filter { folder ->
+        state.selectedFolderUris.isEmpty() || folder.uri.toString() in state.selectedFolderUris
+    }.ifEmpty { state.folders }
+    val playlistTitle = when {
+        selectedFolders.size <= 1 -> selectedFolders.firstOrNull()?.name.orEmpty()
+        selectedFolders.size == state.folders.size -> "播放列表 · ${selectedFolders.size} 个文件夹"
+        else -> "播放列表 · 已选 ${selectedFolders.size} 个目录"
     }
 
     when {
@@ -204,6 +207,8 @@ private fun BabyPlayerApp() {
                 onFolderPicked = viewModel::addFolder,
                 onRemoveFolder = viewModel::removeFolder,
                 onRemoveAllFolders = viewModel::removeAllFolders,
+                onToggleFolder = viewModel::toggleFolderSelection,
+                onSelectAllFolders = viewModel::selectAllFolders,
                 onStartWatching = { screen = "player" },
                 onRescan = viewModel::rescan,
                 onPlayAt = { index ->
