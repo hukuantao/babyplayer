@@ -189,7 +189,7 @@ versionName=0.3.4
 | 工作流 | 触发 | 做什么 |
 | --- | --- | --- |
 | [CI](.github/workflows/ci.yml) | push 到 main、PR、手动 | 构建 debug APK（上传 artifact 保留 14 天）、编译 JavaFX 电脑版 |
-| [Release](.github/workflows/release.yml) | push `v*` tag、手动 | 用固定签名构建 release APK（`BabyPlayer-<version>.apk`），生成 sha256，创建或更新 GitHub Release 并上传 |
+| [Release](.github/workflows/release.yml) | push `v*` tag、手动 | 用固定签名构建 release APK（`BabyPlayer-<version>.apk`），生成 sha256，从 README「版本」一节提取本版本更新内容写入 Release notes，创建或更新 GitHub Release 并上传 |
 
 ## 版本
 

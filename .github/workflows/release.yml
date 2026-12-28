@@ -127,7 +127,20 @@ jobs:
           TAG="${{ steps.v.outputs.tag }}"
           VERSION="${{ steps.v.outputs.version }}"
           APK="BabyPlayer-${VERSION}.apk"
-          cat > release-notes.md <<EOF
+          # 从 README 的「版本」一节读取本版本的更新内容，放进 Release notes，
+          # 应用内更新页面显示的就是 Release notes。
+          CHANGELOG_LINE="$(grep -m1 -F -- "- ${VERSION}：" README.md || true)"
+          CHANGELOG="${CHANGELOG_LINE#- ${VERSION}：}"
+          {
+            echo "## 更新内容"
+            echo
+            if [ -n "$CHANGELOG" ]; then
+              echo "$CHANGELOG"
+            else
+              echo "- 修复问题并改进体验，建议更新到最新版本。"
+            fi
+            echo
+            cat <<EOF
           ## 下载
 
           - \`${APK}\`：安卓安装包（固定签名，可直接覆盖安装旧版本）
@@ -139,6 +152,7 @@ jobs:
           2. 已安装旧版本的，直接覆盖安装即可，设置与播放记录会保留
           3. 之后 App 启动会自动检查更新，也可以在「家长设置 → 关于与更新」里手动检查并一键下载安装
           EOF
+          } > release-notes.md
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" "$APK" "$APK.sha256" --clobber
             gh release edit "$TAG" --notes-file release-notes.md
