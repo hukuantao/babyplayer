@@ -184,6 +184,17 @@ fun PlayerScreen(
     }
 
     val volumeTarget = settings.volumeLimitPercent / 100f
+    // 统一恢复播放：播放出错后 ExoPlayer 会停在 STATE_IDLE，只调用 play() 不会自动重新
+    // prepare，表现就是「视频停住了，点播放没反应」。这里在 IDLE 时先 prepare，
+    // 播到结尾（ENDED）时先回到当前视频开头。
+    fun startPlayback() {
+        when (player.playbackState) {
+            Player.STATE_IDLE -> player.prepare()
+            Player.STATE_ENDED -> player.seekToDefaultPosition(player.currentMediaItemIndex)
+        }
+        player.play()
+    }
+
     // 音量渐入：开始播放 / 切换视频时从低音量缓升，避免突然大声吓到宝宝
     suspend fun fadeInVolume() {
         player.volume = 0f
@@ -280,7 +291,7 @@ fun PlayerScreen(
             }
             VoiceAction.REPLAY -> {
                 player.seekToDefaultPosition(player.currentMediaItemIndex)
-                player.play()
+                startPlayback()
                 controlsVisible = true
             }
             VoiceAction.PAUSE -> {
@@ -296,10 +307,7 @@ fun PlayerScreen(
                 controlsVisible = true
             }
             VoiceAction.PLAY -> {
-                if (player.playbackState == Player.STATE_ENDED) {
-                    player.seekToDefaultPosition(player.currentMediaItemIndex)
-                }
-                player.play()
+                startPlayback()
                 controlsVisible = true
             }
             }
@@ -311,10 +319,7 @@ fun PlayerScreen(
         if (player.isPlaying) {
             player.pause()
         } else {
-            if (player.playbackState == Player.STATE_ENDED) {
-                player.seekToDefaultPosition(player.currentMediaItemIndex)
-            }
-            player.play()
+            startPlayback()
         }
         controlsVisible = true
     }
@@ -347,10 +352,7 @@ fun PlayerScreen(
         val limit = currentSettings.volumeLimitPercent / 100f
         when (command.action) {
             RemoteCommand.PLAY -> {
-                if (player.playbackState == Player.STATE_ENDED) {
-                    player.seekToDefaultPosition(player.currentMediaItemIndex)
-                }
-                player.play()
+                startPlayback()
                 controlsVisible = true
             }
             RemoteCommand.PAUSE -> {
@@ -362,7 +364,7 @@ fun PlayerScreen(
             RemoteCommand.PREV -> goPage(-1)
             RemoteCommand.REPLAY -> {
                 player.seekToDefaultPosition(player.currentMediaItemIndex)
-                player.play()
+                startPlayback()
                 controlsVisible = true
             }
             RemoteCommand.VOLUME_UP -> {
@@ -459,18 +461,18 @@ fun PlayerScreen(
         } else if (continuous) {
             continuousResting = false
             continuousUsed[0] = 0L
-            player.play()
+            startPlayback()
         } else {
             extraAllowance += 300L
             resting = false
-            player.play()
+            startPlayback()
         }
     }
 
     fun continueFromSleep() {
         sleeping = false
         activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        player.play()
+        startPlayback()
     }
 
     fun handleTvKey(event: KeyEvent): Boolean {
@@ -523,10 +525,7 @@ fun PlayerScreen(
                 true
             }
             Key.MediaPlay -> {
-                if (player.playbackState == Player.STATE_ENDED) {
-                    player.seekToDefaultPosition(player.currentMediaItemIndex)
-                }
-                player.play()
+                startPlayback()
                 controlsVisible = true
                 true
             }
@@ -635,9 +634,13 @@ fun PlayerScreen(
 
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }.collect { page ->
-            if (page in videos.indices && player.currentMediaItemIndex != page) {
-                player.seekToDefaultPosition(page)
-                if (!resting && !continuousResting && !outsideAllowedHours && !sleeping) player.play()
+            if (page in videos.indices) {
+                if (player.currentMediaItemIndex != page) {
+                    player.seekToDefaultPosition(page)
+                }
+                if (!resting && !continuousResting && !outsideAllowedHours && !sleeping) {
+                    startPlayback()
+                }
             }
             controlsVisible = true
         }
@@ -652,6 +655,10 @@ fun PlayerScreen(
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    // 能正常播起来了，坏文件跳过计数清零
+                    skipCount[0] = 0
+                }
                 // 续播位置离结尾很近：从头开始，避免一进来就播完
                 if (playbackState == Player.STATE_READY && !checkedInitialResume) {
                     checkedInitialResume = true
@@ -681,15 +688,18 @@ fun PlayerScreen(
                 // 坏文件自动跳过，避免卡在一个打不开的视频上
                 if (videos.size <= 1) {
                     player.pause()
+                    Toast.makeText(context, "这个视频打不开（格式不支持或文件损坏）", Toast.LENGTH_SHORT).show()
                     return
                 }
                 skipCount[0] += 1
                 if (skipCount[0] > videos.size) {
                     player.pause()
+                    Toast.makeText(context, "这些视频都打不开（格式不支持或文件损坏）", Toast.LENGTH_SHORT).show()
                     return
                 }
                 Toast.makeText(context, "有一个视频打不开，已跳过", Toast.LENGTH_SHORT).show()
-                val next = (pagerState.currentPage + 1) % videos.size
+                val currentIndex = player.currentMediaItemIndex.coerceIn(videos.indices)
+                val next = (currentIndex + 1) % videos.size
                 scope.launch { pagerState.animateScrollToPage(next) }
             }
         }
@@ -739,10 +749,7 @@ fun PlayerScreen(
                         if (!resting && !continuousResting && !outsideAllowedHours &&
                             !sleeping && !pausedByNoisy
                         ) {
-                            if (player.playbackState == Player.STATE_ENDED) {
-                                player.seekToDefaultPosition(player.currentMediaItemIndex)
-                            }
-                            player.play()
+                            startPlayback()
                             scope.launch { fadeInVolume() }
                         }
                     }
@@ -1055,11 +1062,8 @@ fun PlayerScreen(
                         if (player.isPlaying) {
                             player.pause()
                         } else {
-                            // 播到结尾后再点播放，要先回到开头才能重新播放
-                            if (player.playbackState == Player.STATE_ENDED) {
-                                player.seekToDefaultPosition(player.currentMediaItemIndex)
-                            }
-                            player.play()
+                            // 出错后停在 IDLE、或播到结尾后，再点播放都需要先准备 / 回开头
+                            startPlayback()
                         }
                         controlsVisible = true
                     },
@@ -1246,7 +1250,7 @@ fun PlayerScreen(
                 onUnlockByLongPress = {
                     extraAllowance += 300L
                     resting = false
-                    player.play()
+                    startPlayback()
                 },
             )
         } else if (continuousResting) {
@@ -1259,7 +1263,7 @@ fun PlayerScreen(
                 onUnlockByLongPress = {
                     continuousResting = false
                     continuousUsed[0] = 0L
-                    player.play()
+                    startPlayback()
                 },
             )
         }
@@ -1317,11 +1321,7 @@ fun PlayerScreen(
                     }
                     Spacer(Modifier.height(30.dp))
                     TextButton(
-                        onClick = {
-                            sleeping = false
-                            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                            player.play()
-                        },
+                        onClick = { continueFromSleep() },
                     ) {
                         Text("继续观看", color = Color(0xFFFFD27F), fontSize = 15.sp)
                     }
@@ -1513,14 +1513,14 @@ fun PlayerScreen(
                 showRestPin = false
                 extraAllowance += 300L
                 resting = false
-                player.play()
+                startPlayback()
             },
             onResetPin = {
                 onPinReset()
                 showRestPin = false
                 extraAllowance += 300L
                 resting = false
-                player.play()
+                startPlayback()
             },
             onFactoryReset = onFactoryReset,
         )
@@ -1559,14 +1559,14 @@ fun PlayerScreen(
                 showContinuousPin = false
                 continuousResting = false
                 continuousUsed[0] = 0L
-                player.play()
+                startPlayback()
             },
             onResetPin = {
                 onPinReset()
                 showContinuousPin = false
                 continuousResting = false
                 continuousUsed[0] = 0L
-                player.play()
+                startPlayback()
             },
             onFactoryReset = onFactoryReset,
         )
