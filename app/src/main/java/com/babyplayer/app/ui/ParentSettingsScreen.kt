@@ -37,6 +37,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -1023,11 +1024,19 @@ fun ParentSettingsScreen(
                             color = Color(0xFFE8590C),
                         )
                         if (availableUpdate.notes.isNotBlank()) {
-                            Text(
-                                availableUpdate.notes.take(300),
-                                fontSize = 13.sp,
-                                color = SoftBrown,
-                            )
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFFFBF7F0),
+                            ) {
+                                MarkdownText(
+                                    markdown = availableUpdate.notes,
+                                    modifier = Modifier.padding(12.dp),
+                                    fontSize = 13.sp,
+                                )
+                            }
                         }
                         if (updateMessage != null) {
                             Text(

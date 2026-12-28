@@ -16,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -129,6 +130,8 @@ fun HomeScreen(
         if (uri != null) onFolderPicked(uri)
     }
     var showPlaylist by remember { mutableStateOf(false) }
+    // 播放目录列表默认收起，点「展开」后再管理文件夹
+    var showFolders by remember { mutableStateOf(false) }
     // 移除文件夹：先弹确认（有密码时同时验密码），避免家长以为点不动
     var pendingRemove by remember { mutableStateOf<Uri?>(null) }
     var pendingClearAll by remember { mutableStateOf(false) }
@@ -195,7 +198,7 @@ fun HomeScreen(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(
@@ -204,13 +207,23 @@ fun HomeScreen(
                 ),
             ),
     ) {
+        // 列表铺满整屏，横屏时左右两侧留白也能上下滑动；
+        // 用左右 contentPadding 把内容限制在居中的 520dp 列内（与原布局一致）。
+        val sidePadding = remember(maxWidth) {
+            val contentWidth = minOf(maxWidth - 48.dp, 472.dp).coerceAtLeast(0.dp)
+            ((maxWidth - contentWidth) / 2).coerceAtLeast(24.dp)
+        }
         LazyColumn(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .widthIn(max = 520.dp)
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.systemBars),
-            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 20.dp),
+            contentPadding = PaddingValues(
+                start = sidePadding,
+                end = sidePadding,
+                top = 20.dp,
+                bottom = 20.dp,
+            ),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             item {
@@ -318,12 +331,16 @@ fun HomeScreen(
                                     color = WarmBrown,
                                 )
                                 Text(
-                                    text = "已选 $selectedFolderCount / ${state.folders.size} 个，点目录可勾选或取消",
+                                    text = if (showFolders) {
+                                        "已选 $selectedFolderCount / ${state.folders.size} 个，点目录可勾选或取消"
+                                    } else {
+                                        "已选 $selectedFolderCount / ${state.folders.size} 个，点「展开」管理目录"
+                                    },
                                     fontSize = 12.sp,
                                     color = SoftBrown,
                                 )
                             }
-                            if (selectedFolderCount < state.folders.size) {
+                            if (showFolders && selectedFolderCount < state.folders.size) {
                                 TextButton(
                                     onClick = onSelectAllFolders,
                                     modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp)),
@@ -331,63 +348,71 @@ fun HomeScreen(
                                     Text("全选", color = SoftBrown, fontSize = 13.sp)
                                 }
                             }
-                        }
-                    }
-                    items(state.folders, key = { it.uri.toString() }) { folder ->
-                        val uriKey = folder.uri.toString()
-                        val selected = uriKey in selectedFolderUris
-                        Column {
-                            FolderRow(
-                                name = folder.name,
-                                count = state.folderCounts[uriKey] ?: 0,
-                                selected = selected,
-                                onToggle = {
-                                    if (selected && selectedFolderCount <= 1) {
-                                        Toast.makeText(
-                                            context,
-                                            "至少保留一个播放目录",
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    } else {
-                                        onToggleFolder(folder.uri)
-                                    }
-                                },
-                                onRemove = { requestRemove(folder.uri) },
-                            )
-                            Spacer(Modifier.height(8.dp))
-                        }
-                    }
-
-                    item {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            AddFolderButton(
-                                onClick = { picker.launch(null) },
-                                modifier = if (state.videos.isEmpty() && !state.scanning) {
-                                    Modifier.focusRequester(primaryFocus)
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically,
+                            TextButton(
+                                onClick = { showFolders = !showFolders },
+                                modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp)),
                             ) {
-                                TextButton(
-                                    onClick = { pendingClearAll = true },
-                                    modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp)),
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.Close,
-                                        contentDescription = null,
-                                        tint = SoftBrown,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("清空全部文件夹", color = SoftBrown, fontSize = 13.sp)
-                                }
+                                Text(if (showFolders) "收起" else "展开", color = SoftBrown, fontSize = 13.sp)
                             }
-                            Spacer(Modifier.height(10.dp))
+                        }
+                    }
+                    if (showFolders) {
+                        items(state.folders, key = { it.uri.toString() }) { folder ->
+                            val uriKey = folder.uri.toString()
+                            val selected = uriKey in selectedFolderUris
+                            Column {
+                                FolderRow(
+                                    name = folder.name,
+                                    count = state.folderCounts[uriKey] ?: 0,
+                                    selected = selected,
+                                    onToggle = {
+                                        if (selected && selectedFolderCount <= 1) {
+                                            Toast.makeText(
+                                                context,
+                                                "至少保留一个播放目录",
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        } else {
+                                            onToggleFolder(folder.uri)
+                                        }
+                                    },
+                                    onRemove = { requestRemove(folder.uri) },
+                                )
+                                Spacer(Modifier.height(8.dp))
+                            }
+                        }
+
+                        item {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                AddFolderButton(
+                                    onClick = { picker.launch(null) },
+                                    modifier = if (state.videos.isEmpty() && !state.scanning) {
+                                        Modifier.focusRequester(primaryFocus)
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    TextButton(
+                                        onClick = { pendingClearAll = true },
+                                        modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp)),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Close,
+                                            contentDescription = null,
+                                            tint = SoftBrown,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("清空全部文件夹", color = SoftBrown, fontSize = 13.sp)
+                                    }
+                                }
+                                Spacer(Modifier.height(10.dp))
+                            }
                         }
                     }
 
@@ -1473,6 +1498,28 @@ private fun UpdateBanner(
                     color = Color(0xFFE8590C),
                     trackColor = Color(0xFFFFD9B3),
                 )
+            }
+            if (update.notes.isNotBlank()) {
+                var showNotes by remember { mutableStateOf(false) }
+                TextButton(
+                    onClick = { showNotes = !showNotes },
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(12.dp)),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                ) {
+                    Text(
+                        if (showNotes) "收起更新内容" else "查看更新内容",
+                        color = SoftBrown,
+                        fontSize = 12.sp,
+                    )
+                }
+                if (showNotes) {
+                    MarkdownText(
+                        markdown = update.notes,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                        color = Color(0xFF4E342E),
+                        fontSize = 12.sp,
+                    )
+                }
             }
         }
     }
