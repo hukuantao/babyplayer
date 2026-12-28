@@ -22,6 +22,7 @@ import com.babyplayer.app.data.VideoItem
 import com.babyplayer.app.data.VideoProgress
 import com.babyplayer.app.data.sortedFor
 import com.babyplayer.app.update.ApkUpdater
+import com.babyplayer.app.update.DownloadProgress
 import com.babyplayer.app.update.UpdateChecker
 import com.babyplayer.app.update.UpdateInfo
 import com.babyplayer.remote.LanAddresses
@@ -42,6 +43,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import java.util.Locale
 
 data class HomeUiState(
     val loading: Boolean = true,
@@ -264,11 +266,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             val result = runCatching {
                 withContext(Dispatchers.IO) {
-                    ApkUpdater.download(app, url, info.versionName) { percent ->
+                    ApkUpdater.download(app, url, info.versionName, info.apkSha256) { progress ->
                         _state.update {
                             it.copy(
-                                updateProgress = percent,
-                                updateMessage = "正在下载 v${info.versionName}… $percent%",
+                                updateProgress = progress.percent,
+                                updateMessage = formatDownloadProgress(info.versionName, progress),
                             )
                         }
                     }
@@ -867,3 +869,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private const val AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
     }
 }
+
+/** 下载进度提示：百分比 · 实时速度 · 预计剩余时间。 */
+private fun formatDownloadProgress(version: String, progress: DownloadProgress): String {
+    val builder = StringBuilder("正在下载 v")
+        .append(version)
+        .append("… ")
+        .append(progress.percent)
+        .append('%')
+    if (progress.bytesPerSecond > 0L) {
+        builder.append(" · ").append(formatDownloadSpeed(progress.bytesPerSecond))
+        if (progress.totalBytes > 0L && progress.downloadedBytes < progress.totalBytes) {
+            val remain = progress.totalBytes - progress.downloadedBytes
+            val seconds = remain / progress.bytesPerSecond
+            if (seconds >= 1L) {
+                builder.append(" · 约剩 ")
+                if (seconds >= 60L) {
+                    builder.append(seconds / 60L).append(" 分 ").append(seconds % 60L).append(" 秒")
+                } else {
+                    builder.append(seconds).append(" 秒")
+                }
+            }
+        }
+    }
+    return builder.toString()
+}
+
+private fun formatDownloadSpeed(bytesPerSecond: Long): String =
+    if (bytesPerSecond >= 1024L * 1024L) {
+        String.format(Locale.US, "%.1f MB/s", bytesPerSecond / 1048576.0)
+    } else {
+        "${bytesPerSecond / 1024L} KB/s"
+    }

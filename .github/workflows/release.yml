@@ -90,7 +90,8 @@ jobs:
         run: |
           ./gradlew :app:assembleRelease --no-daemon --stacktrace \
             -PappVersion=${{ steps.v.outputs.version }} \
-            -PappVersionCode=${{ steps.v.outputs.code }}
+            -PappVersionCode=${{ steps.v.outputs.code }} \
+            -PabiFilter=arm
 
       - name: Verify and rename APK
         run: |

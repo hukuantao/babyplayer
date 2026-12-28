@@ -46,6 +46,13 @@ android {
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
+        // CI 发布包只保留真机用到的 ARM 架构，安装包更小、下载更快；
+        // 本地 debug 包仍然包含全部架构，方便在模拟器上调试。
+        if ((project.findProperty("abiFilter") as String?)?.lowercase() == "arm") {
+            ndk {
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            }
+        }
     }
 
     signingConfigs {
@@ -62,7 +69,9 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("release")
-            isMinifyEnabled = false
+            // R8 压缩未混淆的 Compose / ML Kit 代码，安装包体积可减少一半以上
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

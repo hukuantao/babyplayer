@@ -95,7 +95,10 @@ private fun BabyPlayerApp() {
     var lastUpdateToast by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(state.updateMessage) {
         val msg = state.updateMessage
-        if (screen == "home" && !msg.isNullOrBlank() && msg != lastUpdateToast) {
+        // 下载进度会每 250ms 刷新一次，只显示在页面内，不再反复弹 Toast
+        if (screen == "home" && !viewModel.state.value.updateDownloading &&
+            !msg.isNullOrBlank() && msg != lastUpdateToast
+        ) {
             lastUpdateToast = msg
             Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
         }

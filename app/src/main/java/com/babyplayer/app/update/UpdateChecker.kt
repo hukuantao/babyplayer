@@ -11,6 +11,8 @@ data class UpdateInfo(
     val releaseUrl: String,
     val apkUrl: String?,
     val notes: String,
+    /** Release 资产附带的 SHA-256（GitHub 的 digest 字段，旧版本可能没有）。 */
+    val apkSha256: String? = null,
 )
 
 /**
@@ -57,13 +59,21 @@ object UpdateChecker {
 
             val assets = json.optJSONArray("assets")
             var apkUrl: String? = null
+            var apkSha256: String? = null
             if (assets != null) {
                 for (i in 0 until assets.length()) {
                     val asset = assets.optJSONObject(i) ?: continue
                     val name = asset.optString("name")
                     if (name.endsWith(".apk", ignoreCase = true)) {
                         apkUrl = asset.optString("browser_download_url").takeIf { it.isNotBlank() }
-                        if (apkUrl != null) break
+                        if (apkUrl != null) {
+                            val digest = asset.optString("digest", "")
+                                .trim()
+                                .removePrefix("sha256:")
+                                .lowercase()
+                            apkSha256 = digest.takeIf { Regex("^[0-9a-f]{64}$").matches(it) }
+                            break
+                        }
                     }
                 }
             }
@@ -74,6 +84,7 @@ object UpdateChecker {
                 },
                 apkUrl = apkUrl,
                 notes = json.optString("body").trim(),
+                apkSha256 = apkSha256,
             )
         } finally {
             connection.disconnect()
